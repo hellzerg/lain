@@ -465,7 +465,7 @@ namespace Lain {
             if (color != style.SelectionForeColor) style.SelectionForeColor = color;
         }
 
-        static void MapGridColors(DataGridView grid, Palette from, Palette to)
+        static void MapGridColors(DataGridView grid, Palette from, Palette to, bool remapRowCellStyles)
         {
             MapCellStyle(grid.DefaultCellStyle, from, to);
             MapCellStyle(grid.AlternatingRowsDefaultCellStyle, from, to);
@@ -478,6 +478,9 @@ namespace Lain {
                 MapCellStyle(column.DefaultCellStyle, from, to);
                 MapCellStyle(column.HeaderCell.Style, from, to);
             }
+
+            // Avoid an O(rows × columns) pass for grids that use only inherited and column styles.
+            if (!remapRowCellStyles) return;
 
             foreach (DataGridViewRow row in grid.Rows)
             {
@@ -668,7 +671,11 @@ namespace Lain {
                 if (grid != null) grid.ApplyColors(null, null);
 
                 DataGridView dataGrid = c as DataGridView;
-                if (dataGrid != null) MapGridColors(dataGrid, previous, current);
+                if (dataGrid != null)
+                {
+                    bool remapRowCellStyles = grid == null || grid.RemapRowCellStylesOnThemeChange;
+                    MapGridColors(dataGrid, previous, current, remapRowCellStyles);
+                }
 
                 IconLabel icon = c as IconLabel;
                 if (icon != null && icon.GlyphColor.HasValue)
@@ -1578,6 +1585,9 @@ namespace Lain {
         int _recentSlot;
         DateTime _recentCutoffUtc;
 
+        // Set false only when the grid uses inherited/column styles and has no row- or cell-level theme overrides.
+        internal bool RemapRowCellStylesOnThemeChange { get; set; } = true;
+
         public FluentGrid()
         {
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
@@ -1753,30 +1763,6 @@ namespace Lain {
                         dotSize);
                     using (SolidBrush brush = new SolidBrush(Fluent.TextSecondary))
                         e.Graphics.FillEllipse(brush, dot);
-                }
-            }
-
-            if (e.RowIndex >= 0 && e.ColumnIndex == 0)
-            {
-                int badgeSize = Math.Min(Fluent.Scale(this, 22), r.Height);
-                int gap = Fluent.Scale(this, 8);
-                if (badgeSize > 0 && r.Width > badgeSize + gap + Fluent.Scale(this, 20))
-                {
-                    Rectangle badge = new Rectangle(r.X, r.Y + (r.Height - badgeSize) / 2, badgeSize, badgeSize);
-                    using (GraphicsPath path = Fluent.RoundedRect(badge, Fluent.Scale(this, 6)))
-                    using (SolidBrush brush = new SolidBrush(Fluent.ControlHover))
-                    {
-                        e.Graphics.FillPath(brush, path);
-                    }
-
-                    string title = text.Trim();
-                    string monogram = title.Length == 0 ? "?"
-                        : char.IsSurrogatePair(title, 0) ? title.Substring(0, 2) : title.Substring(0, 1);
-                    monogram = monogram.ToUpperInvariant();
-                    Fluent.DrawText(e.Graphics, monogram, style.Font, badge, Fluent.TextSecondary,
-                        TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
-                    r.X += badgeSize + gap;
-                    r.Width -= badgeSize + gap;
                 }
             }
 

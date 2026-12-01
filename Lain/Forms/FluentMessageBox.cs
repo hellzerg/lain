@@ -22,7 +22,7 @@ namespace Lain {
         readonly MessageBoxIcon _icon;
         readonly ModernButton _cancel;
 
-        FluentMessageBox(string text, string title, MessageBoxButtons buttons, MessageBoxIcon icon, string yesText, string noText, bool danger)
+        FluentMessageBox(string text, string title, MessageBoxButtons buttons, MessageBoxIcon icon, string yesText, string noText, bool danger, bool success)
         {
             _text = text ?? string.Empty;
             _title = string.IsNullOrEmpty(title) ? "Lain" : title;
@@ -49,7 +49,7 @@ namespace Lain {
             // header: optional icon + title
             int x = Margin96;
             int y = 22;
-            string glyph = IconGlyph(icon);
+            string glyph = success ? Fluent.Glyphs.Checkmark : IconGlyph(icon);
             Font titleFont = Fluent.Display(16F);
             int titleHeight = logical(Fluent.MeasureText(_title, titleFont).Height);
             int headerHeight = Math.Max(32, titleHeight);
@@ -59,7 +59,7 @@ namespace Lain {
                 {
                     Glyph = glyph,
                     IconSize = 18F,
-                    GlyphColor = IconColor(icon),
+                    GlyphColor = success ? Fluent.Success : IconColor(icon),
                     Location = new Point(Margin96 - 4, y + (headerHeight - 32) / 2),
                     Size = new Size(32, 32)
                 };
@@ -245,13 +245,24 @@ namespace Lain {
         internal static DialogResult Show(IWin32Window owner, string text, string title = null, MessageBoxButtons buttons = MessageBoxButtons.OK,
             MessageBoxIcon icon = MessageBoxIcon.Information, string yesText = null, string noText = null, bool danger = false)
         {
+            return ShowCore(owner, text, title, buttons, icon, yesText, noText, danger, false);
+        }
+
+        internal static DialogResult ShowSuccess(IWin32Window owner, string text, string title)
+        {
+            return ShowCore(owner, text, title, MessageBoxButtons.OK, MessageBoxIcon.Information, null, null, false, true);
+        }
+
+        static DialogResult ShowCore(IWin32Window owner, string text, string title, MessageBoxButtons buttons,
+            MessageBoxIcon icon, string yesText, string noText, bool danger, bool success)
+        {
             if (owner == null)
             {
                 Form active = Form.ActiveForm;
                 if (active != null && active.Visible && !active.IsDisposed) owner = active;
             }
 
-            using (FluentMessageBox box = new FluentMessageBox(text, title, buttons, icon, yesText, noText, danger))
+            using (FluentMessageBox box = new FluentMessageBox(text, title, buttons, icon, yesText, noText, danger, success))
             {
                 if (owner != null)
                 {

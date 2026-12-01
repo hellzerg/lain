@@ -1,5 +1,9 @@
 ﻿# Changelog
 
+## [4.2] - 2026-12-01
+- Improved: Performance when vault contains thousands of accounts.
+- Improved: UI polishing
+
 ## [4.1] - 2026-12-01
 - New: read-only integrity verification for the active vault and retained encrypted backups.
 - New: browser-export CSV import for Firefox, Chrome and Edge, with duplicate detection and encryption before vault insertion.

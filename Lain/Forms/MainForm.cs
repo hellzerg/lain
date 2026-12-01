@@ -81,9 +81,6 @@ namespace Lain {
         readonly ToolStripMenuItem _verifyVaultMenuItem = new ToolStripMenuItem("Verify vault integrity");
         readonly FlowLayoutPanel _navigationStrip = new FlowLayoutPanel();
         readonly Panel _navigationDivider = new Panel();
-        const string AccountDragFormat = "Lain.AccountSelection";
-        Point _accountDragStart;
-        bool _accountDragPending;
 
         readonly DataGridViewTextBoxColumn _colCreated = new DataGridViewTextBoxColumn { HeaderText = "Created", Name = "ColCreated", ReadOnly = true, MinimumWidth = 60 };
         readonly DataGridViewTextBoxColumn _colModified = new DataGridViewTextBoxColumn { HeaderText = "Modified", Name = "ColModified", ReadOnly = true, MinimumWidth = 60 };
@@ -141,6 +138,8 @@ namespace Lain {
         internal MainForm(VaultKey key, List<LainAccount> accounts)
         {
             InitializeComponent();
+            // AccountView uses inherited and column styles only; theme changes need not scan every cell.
+            AccountView.RemapRowCellStylesOnThemeChange = false;
             Disposed += (s, e) =>
             {
                 SecureClipboard.StateChanged -= SecureClipboard_StateChanged;
@@ -311,10 +310,6 @@ namespace Lain {
             AccountView.SortCompare += AccountView_SortCompare;
             AccountView.Sorted += AccountView_Sorted;
             AccountView.ColumnHeaderMouseClick += (s, e) => { if (_sort != ListSort.Name) { _sort = ListSort.Name; UpdateViewButton(); BuildQuickNavigation(); } };
-            AccountView.MouseDown += AccountView_MouseDownForTagDrag;
-            AccountView.MouseMove += AccountView_MouseMoveForTagDrag;
-            AccountView.MouseUp += (s, e) => _accountDragPending = false;
-
             AccountView.Columns.AddRange(new DataGridViewColumn[] { _colCreated, _colModified });
             _searchTimer.Tick += (s, e) => { _searchTimer.Stop(); Search(); };
             _saveTimer.Tick += SaveTimer_Tick;
@@ -369,6 +364,7 @@ namespace Lain {
             Fluent.SetMenuGlyph(removeToolStripMenuItem, Fluent.Glyphs.Delete, DeviceDpi);
             Fluent.SetMenuGlyph(btnAnalyze, Fluent.Glyphs.Shield, DeviceDpi);
             Fluent.SetMenuGlyph(_importAccountsMenuItem, Fluent.Glyphs.Download, DeviceDpi);
+            Fluent.SetMenuGlyph(_verifyVaultMenuItem, Fluent.Glyphs.Shield, DeviceDpi);
             Fluent.SetMenuGlyph(modifyRemoveAll, Fluent.Glyphs.Clear, DeviceDpi);
             Fluent.SetMenuGlyph(btnUpdate, Fluent.Glyphs.Refresh, DeviceDpi);
             Fluent.SetMenuGlyph(btnAbout, Fluent.Glyphs.Info, DeviceDpi);
@@ -414,7 +410,7 @@ namespace Lain {
                 _navigationStrip.Margin = new Padding(Fluent.Scale(this, 4), 0, Fluent.Scale(this, 4), 0);
                 _navigationStrip.BackColor = Fluent.Background;
                 _navigationStrip.TabStop = true;
-                _navigationStrip.AccessibleName = "Account views and tag filters";
+                _navigationStrip.AccessibleName = "Account views";
 
                 _navigationDivider.BackColor = Fluent.Border;
                 _navigationDivider.Margin = new Padding(
@@ -492,67 +488,6 @@ namespace Lain {
                 toolTip.SetToolTip(recent, "Show recently accessed accounts");
                 _navigationStrip.Controls.Add(recent);
 
-                ModernButton edited = CreateNavigationButton("Edited", Fluent.Glyphs.Edit,
-                    !_filterFavorites && !_filterRecentlyAccessed && _filterTag == null && _sort == ListSort.RecentlyModified,
-                    ShowRecentlyEdited);
-                edited.AccessibleName = "Recently edited accounts";
-                toolTip.SetToolTip(edited, "Show recently edited accounts");
-                _navigationStrip.Controls.Add(edited);
-
-                Panel divider = new Panel
-                {
-                    BackColor = Fluent.Border,
-                    Margin = new Padding(7, Fluent.Scale(this, 8), 7, Fluent.Scale(this, 8)),
-                    Size = new Size(Fluent.Scale(this, 1), Fluent.Scale(this, 22))
-                };
-                _navigationStrip.Controls.Add(divider);
-
-                List<string> tags = AllTags();
-                if (tags.Count > 0)
-                {
-                    FluentLabel tagsTitle = new FluentLabel
-                    {
-                        AutoSize = true,
-                        Font = Font,
-                        ForeColor = Fluent.TextSecondary,
-                        Margin = new Padding(5, Fluent.Scale(this, 10), 3, 0),
-                        Text = "Tags"
-                    };
-                    _navigationStrip.Controls.Add(tagsTitle);
-                }
-
-                foreach (string tag in tags)
-                {
-                    string capturedTag = tag;
-                    int count = Accounts.Count(a => HasTag(AccountMeta.Read(Key, a), capturedTag));
-                    ModernButton button = CreateNavigationButton(tag + "  " + count, Fluent.Glyphs.Tag,
-                        string.Equals(_filterTag, tag, StringComparison.OrdinalIgnoreCase),
-                        () => FilterByTag(capturedTag));
-                    button.AccessibleName = "Filter by tag " + tag + ", " + count + " accounts";
-                    button.AllowDrop = true;
-                    button.DragEnter += (s, e) =>
-                    {
-                        if (e.Data != null && e.Data.GetDataPresent(AccountDragFormat))
-                        {
-                            e.Effect = DragDropEffects.Copy;
-                            button.Variant = ButtonVariant.Secondary;
-                        }
-                    };
-                    button.DragLeave += (s, e) =>
-                    {
-                        button.Variant = string.Equals(_filterTag, capturedTag, StringComparison.OrdinalIgnoreCase)
-                            ? ButtonVariant.Secondary : ButtonVariant.Subtle;
-                    };
-                    button.DragDrop += (s, e) =>
-                    {
-                        List<LainAccount> dropped = e.Data == null ? null : e.Data.GetData(AccountDragFormat) as List<LainAccount>;
-                        button.Variant = string.Equals(_filterTag, capturedTag, StringComparison.OrdinalIgnoreCase)
-                            ? ButtonVariant.Secondary : ButtonVariant.Subtle;
-                        ApplyTagToAccounts(dropped, capturedTag);
-                    };
-                    toolTip.SetToolTip(button, "Click to filter. Drag selected accounts here to apply this tag.");
-                    _navigationStrip.Controls.Add(button);
-                }
             }
             finally
             {
@@ -591,16 +526,6 @@ namespace Lain {
             LoadAccounts();
         }
 
-        private void ShowRecentlyEdited()
-        {
-            _filterFavorites = false;
-            _filterRecentlyAccessed = false;
-            _filterTag = null;
-            _sort = ListSort.RecentlyModified;
-            UpdateViewButton();
-            LoadAccounts();
-        }
-
         private void FilterByTag(string tag)
         {
             _filterFavorites = false;
@@ -608,78 +533,6 @@ namespace Lain {
             _filterTag = tag;
             UpdateViewButton();
             LoadAccounts();
-        }
-
-        private void AccountView_MouseDownForTagDrag(object sender, MouseEventArgs e)
-        {
-            _accountDragPending = false;
-            if (e.Button != MouseButtons.Left) return;
-
-            DataGridView.HitTestInfo hit = AccountView.HitTest(e.X, e.Y);
-            if (hit.RowIndex < 0) return;
-
-            DataGridViewRow row = AccountView.Rows[hit.RowIndex];
-            if (!row.Selected)
-            {
-                AccountView.ClearSelection();
-                int columnIndex = hit.ColumnIndex >= 0 ? hit.ColumnIndex : 0;
-                AccountView.CurrentCell = row.Cells[columnIndex];
-                row.Selected = true;
-            }
-
-            _accountDragStart = e.Location;
-            _accountDragPending = true;
-        }
-
-        private void AccountView_MouseMoveForTagDrag(object sender, MouseEventArgs e)
-        {
-            if (!_accountDragPending || e.Button != MouseButtons.Left) return;
-            Size threshold = SystemInformation.DragSize;
-            if (Math.Abs(e.X - _accountDragStart.X) < threshold.Width / 2 &&
-                Math.Abs(e.Y - _accountDragStart.Y) < threshold.Height / 2) return;
-
-            _accountDragPending = false;
-            List<LainAccount> selected = SelectedAccounts();
-            if (selected.Count == 0) return;
-
-            DataObject data = new DataObject();
-            data.SetData(AccountDragFormat, selected);
-            AccountView.DoDragDrop(data, DragDropEffects.Copy);
-        }
-
-        private void ApplyTagToAccounts(List<LainAccount> droppedAccounts, string tag)
-        {
-            if (Key == null || droppedAccounts == null || string.IsNullOrWhiteSpace(tag)) return;
-            List<LainAccount> targets = droppedAccounts
-                .Where(a => a != null && Accounts.Contains(a))
-                .Distinct()
-                .ToList();
-            if (targets.Count == 0) return;
-
-            List<LainAccount> additions = targets.Where(a => !HasTag(AccountMeta.Read(Key, a), tag)).ToList();
-            if (additions.Count == 0)
-            {
-                ShowToast("All selected accounts already have the " + tag + " tag", ToastKind.Information);
-                return;
-            }
-            if (additions.Any(a => AccountMeta.Read(Key, a).Tags.Count >= AccountMeta.MaxTags))
-            {
-                ShowToast("One or more accounts reached the tag limit. No changes were made.", ToastKind.Warning);
-                return;
-            }
-
-            foreach (LainAccount account in additions)
-            {
-                AccountMeta meta = AccountMeta.Read(Key, account).Clone();
-                meta.Tags.Add(tag);
-                AccountMeta.Write(Key, account, meta);
-            }
-
-            bool saved = Program.SaveSettings();
-            LoadAccounts();
-            ShowToast(saved
-                ? string.Format("Applied {0} to {1} account{2}", tag, additions.Count, additions.Count == 1 ? string.Empty : "s")
-                : "Tag changes are pending save", saved ? ToastKind.Success : ToastKind.Warning);
         }
 
         private void InitializeStatusIndicators()
@@ -1194,8 +1047,25 @@ namespace Lain {
                         {
                             if (!string.IsNullOrEmpty(tempFile)) TryDeleteUpdateFile(tempFile);
                             Debug.WriteLine("[Lain.Update] Direct release update installation failed: " + ex);
+
+                            string errorMessage = ex.Message;
+                            WebException webException = ex as WebException;
+                            HttpWebResponse response = webException == null ? null : webException.Response as HttpWebResponse;
+                            if (response != null)
+                            {
+                                using (response)
+                                {
+                                    if (response.StatusCode == HttpStatusCode.NotFound)
+                                    {
+                                        errorMessage = string.Format(
+                                            "The version file advertises Lain {0}, but the expected GitHub release asset was not found.\n\nExpected release tag: {0}\nExpected asset: Lain-{0}.exe\n\nPublish that release and ensure the asset name matches exactly.",
+                                            latestVersionText);
+                                    }
+                                }
+                            }
+
                             if (CanShowUpdateDialog)
-                                FluentMessageBox.Show(this, ex.Message, "Update failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                                FluentMessageBox.Show(this, errorMessage, "Update failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
                         }
                     }
                     else if (showStatus && CanShowUpdateDialog && comparison == 0)
@@ -2485,17 +2355,19 @@ namespace Lain {
 
         internal void SetAutoSizeColumns()
         {
+            // Measure visible rows only. AllCells repeatedly measures every tag cell, which is
+            // unnecessarily expensive for large imported vaults when the list font or layout changes.
             if (Options.CurrentOptions.AutoSizeColumns)
             {
                 AccountView.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
-                Column5.AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells;
-                _colCreated.AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells;
-                _colModified.AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells;
+                Column5.AutoSizeMode = DataGridViewAutoSizeColumnMode.DisplayedCells;
+                _colCreated.AutoSizeMode = DataGridViewAutoSizeColumnMode.DisplayedCells;
+                _colModified.AutoSizeMode = DataGridViewAutoSizeColumnMode.DisplayedCells;
             }
             else
             {
-                AccountView.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.AllCells;
-                AccountView.AutoResizeColumns(DataGridViewAutoSizeColumnsMode.AllCells);
+                AccountView.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.DisplayedCells;
+                AccountView.AutoResizeColumns(DataGridViewAutoSizeColumnsMode.DisplayedCells);
             }
         }
 
@@ -2551,33 +2423,50 @@ namespace Lain {
             _accountHeaderFont = nextHeaderFont;
             _passwordFont = nextPasswordFont;
 
-            leftPanel.Font = nextAccountFont;
-            lblEmpty.Font = nextAccountFont;
-            AccountView.ApplyColors(nextAccountFont, nextHeaderFont);
-            Column1.DefaultCellStyle = new DataGridViewCellStyle(Column1.DefaultCellStyle) { Font = nextAccountTitleFont };
-            Column3.DefaultCellStyle = new DataGridViewCellStyle(Column3.DefaultCellStyle) { Font = nextPasswordFont };
-
-            int rowHeight = (int)(nextAccountFont.Height * (Options.CurrentOptions.CompactRows ? 1.5f : 2f));
-            AccountView.ColumnHeadersHeight = (int)(nextAccountFont.Height * 2.1f);
-            AccountView.RowTemplate.Height = rowHeight;
-
             int firstRow = AccountView.FirstDisplayedScrollingRowIndex;
+            DataGridViewRow current = AccountView.CurrentRow;
+            bool redrawSuspended = AccountView.IsHandleCreated;
+            if (redrawSuspended) SendMessage(AccountView.Handle, WM_SETREDRAW, IntPtr.Zero, IntPtr.Zero);
+
             AccountView.SuspendLayout();
             try
             {
+                leftPanel.Font = nextAccountFont;
+                lblEmpty.Font = nextAccountFont;
+                AccountView.ApplyColors(nextAccountFont, nextHeaderFont);
+                Column1.DefaultCellStyle = new DataGridViewCellStyle(Column1.DefaultCellStyle) { Font = nextAccountTitleFont };
+                Column3.DefaultCellStyle = new DataGridViewCellStyle(Column3.DefaultCellStyle) { Font = nextPasswordFont };
+
+                int rowHeight = (int)(nextAccountFont.Height * (Options.CurrentOptions.CompactRows ? 1.5f : 2f));
+                AccountView.ColumnHeadersHeight = (int)(nextAccountFont.Height * 2.1f);
+                AccountView.RowTemplate.Height = rowHeight;
+
                 foreach (DataGridViewRow row in AccountView.Rows)
                 {
                     if (row.Height != rowHeight) row.Height = rowHeight;
                 }
+
+                if (firstRow >= 0 && firstRow < AccountView.RowCount)
+                    AccountView.FirstDisplayedScrollingRowIndex = firstRow;
+                if (current != null && current.Visible && !current.Displayed)
+                    AccountView.FirstDisplayedScrollingRowIndex = current.Index;
             }
             finally
             {
-                AccountView.ResumeLayout();
+                try
+                {
+                    AccountView.ResumeLayout();
+                }
+                finally
+                {
+                    if (redrawSuspended && !AccountView.IsDisposed && AccountView.IsHandleCreated)
+                    {
+                        SendMessage(AccountView.Handle, WM_SETREDRAW, new IntPtr(1), IntPtr.Zero);
+                        AccountView.Invalidate(true);
+                    }
+                }
             }
 
-            if (firstRow >= 0 && firstRow < AccountView.RowCount) AccountView.FirstDisplayedScrollingRowIndex = firstRow;
-            DataGridViewRow current = AccountView.CurrentRow;
-            if (current != null && current.Visible && !current.Displayed) AccountView.FirstDisplayedScrollingRowIndex = current.Index;
             PositionEmptyState();
 
             DisposeFontIfReplaced(previousAccountFont, nextAccountFont, nextAccountTitleFont, nextHeaderFont, nextPasswordFont);
@@ -2975,8 +2864,18 @@ namespace Lain {
             {
                 bool allVerified;
                 string report = CryLain.VerifyVaultIntegrity(Key, out allVerified);
-                FluentMessageBox.Show(this, report, "Vault integrity verification",
-                    MessageBoxButtons.OK, allVerified ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+                if (allVerified)
+                {
+                    FluentMessageBox.ShowSuccess(this,
+                        "Your active vault and every retained encrypted backup passed authentication.\n\n" + report,
+                        "Vault integrity verified");
+                }
+                else
+                {
+                    FluentMessageBox.Show(this,
+                        "One or more items could not be authenticated with the current unlock key, or no retained backup was found. Review the results below.\n\n" + report,
+                        "Vault verification needs attention", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is System.Security.SecurityException)
             {
