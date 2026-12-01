@@ -57,6 +57,19 @@ namespace Lain {
         // The account the user chose to edit, or null.
         internal LainAccount EditAccount { get; private set; }
 
+        internal bool IsBusy { get { return _analysisCancel != null || _breachCancel != null; } }
+
+        internal void PrepareForLock()
+        {
+            if (IsDisposed || Disposing) return;
+
+            _closeRequested = true;
+            _filterMenu.Close();
+            if (_analysisCancel != null) _analysisCancel.Cancel();
+            if (_breachCancel != null) _breachCancel.Cancel();
+            FinishCloseIfRequested();
+        }
+
         public SecurityReportForm()
         {
             InitializeComponent();

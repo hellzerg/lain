@@ -27,6 +27,15 @@ namespace Lain {
         internal static List<LainAccount> Accounts = new List<LainAccount>();
         internal static VaultKey Key;
 
+        internal static bool IsLockPending
+        {
+            get
+            {
+                MainForm main = Application.OpenForms.OfType<MainForm>().FirstOrDefault();
+                return main != null && main._lockPending;
+            }
+        }
+
         // Installs the key (and accounts) produced by a re-key; the list rows hold account references, so it is rebuilt.
         // False when the vault was locked meanwhile (the files on disk are already updated).
         internal static bool ReplaceVault(VaultKey oldKey, VaultKey newKey, List<LainAccount> accounts)
@@ -87,10 +96,19 @@ namespace Lain {
         readonly FluentLabel _lblClipboardStatus = new FluentLabel();
 
         // typing is coalesced into one list rebuild; "last used" stamps are saved in one write
+        const int SaveDebounceInterval = 2000;
+        const int LockSaveRetryInterval = 5000;
         readonly Timer _searchTimer = new Timer { Interval = 120 };
-        readonly Timer _saveTimer = new Timer { Interval = 2000 };
+        readonly Timer _saveTimer = new Timer { Interval = SaveDebounceInterval };
         readonly Timer _idleTimer = new Timer { Interval = 5000 };
         bool _savePending;
+        bool _lockPending;
+        Panel _lockPendingOverlay;
+        Card _lockPendingCard;
+        FluentLabel _lockPendingTitle;
+        FluentLabel _lockPendingMessage;
+        FluentLabel _lockPendingStatus;
+        ModernButton _retryLockPendingButton;
         Font _accountFont;
         Font _accountTitleFont;
         Font _accountHeaderFont;
@@ -137,6 +155,7 @@ namespace Lain {
             SetupChrome();
             Options.ApplyTheme(this);
             FixColors();
+            InitializeLockPendingOverlay();
             InitializeQuickNavigation();
             InitializeStatusIndicators();
             SecureClipboard.StateChanged += SecureClipboard_StateChanged;
@@ -163,6 +182,96 @@ namespace Lain {
             loadTimer.Stop();
             Debug.WriteLine("[Lain.Perf] Initial account-list construction: " + loadTimer.ElapsedMilliseconds + " ms (" + Accounts.Count + " accounts)");
             Shown += MainForm_Shown;
+        }
+
+        private void InitializeLockPendingOverlay()
+        {
+            _lockPendingOverlay = new Panel
+            {
+                Dock = DockStyle.Fill,
+                BackColor = Fluent.Background,
+                Visible = false,
+                TabStop = true,
+                AccessibleName = "Vault lock pending",
+                AccessibleDescription = "The vault is concealed while Lain retries saving pending changes before locking."
+            };
+
+            _lockPendingCard = new Card { BackColor = Fluent.Surface, BorderColor = Fluent.Border };
+            _lockPendingTitle = new FluentLabel
+            {
+                AutoSize = false,
+                Font = Fluent.Display(18F),
+                ForeColor = Fluent.Text,
+                Text = "Lock pending",
+                UseMnemonic = false,
+                TabStop = false,
+                AccessibleRole = AccessibleRole.StaticText
+            };
+            _lockPendingMessage = new FluentLabel
+            {
+                AutoSize = false,
+                Font = Fluent.Ui(10.5F),
+                ForeColor = Fluent.TextSecondary,
+                Text = "Lain conceals its windows while active security operations finish and pending vault changes are saved. Your changes remain in memory until saving succeeds. Resolve any storage problem or retry below.",
+                UseMnemonic = false,
+                TabStop = false,
+                AccessibleName = "Save required before locking",
+                AccessibleRole = AccessibleRole.StaticText
+            };
+            _lockPendingStatus = new FluentLabel
+            {
+                AutoSize = false,
+                Font = Fluent.Ui(9.5F),
+                ForeColor = Fluent.Warning,
+                Text = "Saving changes before locking…",
+                UseMnemonic = false,
+                TabStop = false,
+                AccessibleName = "Lock save status",
+                AccessibleRole = AccessibleRole.StatusBar
+            };
+            _retryLockPendingButton = new ModernButton
+            {
+                Text = "Retry save and lock",
+                Variant = ButtonVariant.Primary,
+                Size = new Size(190, 36),
+                TabIndex = 0,
+                AccessibleName = "Retry saving changes and lock the vault",
+                AccessibleDescription = "Retry saving the pending vault changes. Lain will lock the vault when saving succeeds."
+            };
+            _retryLockPendingButton.Click += RetryLockPendingSave_Click;
+
+            _lockPendingCard.Controls.Add(_lockPendingTitle);
+            _lockPendingCard.Controls.Add(_lockPendingMessage);
+            _lockPendingCard.Controls.Add(_lockPendingStatus);
+            _lockPendingCard.Controls.Add(_retryLockPendingButton);
+            _lockPendingOverlay.Controls.Add(_lockPendingCard);
+            _lockPendingOverlay.Resize += (s, e) => LayoutLockPendingOverlay();
+            Controls.Add(_lockPendingOverlay);
+            _lockPendingOverlay.BringToFront();
+            LayoutLockPendingOverlay();
+        }
+
+        private void LayoutLockPendingOverlay()
+        {
+            if (_lockPendingOverlay == null || _lockPendingCard == null) return;
+
+            int margin = Fluent.Scale(this, 24);
+            int width = Math.Min(Fluent.Scale(this, 560), Math.Max(Fluent.Scale(this, 300), _lockPendingOverlay.ClientSize.Width - margin * 2));
+            int height = Fluent.Scale(this, 244);
+            int padding = Fluent.Scale(this, 28);
+            _lockPendingCard.Size = new Size(width, height);
+            _lockPendingCard.Location = new Point(
+                Math.Max(margin, (_lockPendingOverlay.ClientSize.Width - width) / 2),
+                Math.Max(margin, (_lockPendingOverlay.ClientSize.Height - height) / 2));
+
+            _lockPendingTitle.Location = new Point(padding, Fluent.Scale(this, 24));
+            _lockPendingTitle.Size = new Size(width - padding * 2, Fluent.Scale(this, 34));
+            _lockPendingMessage.Location = new Point(padding, Fluent.Scale(this, 72));
+            _lockPendingMessage.Size = new Size(width - padding * 2, Fluent.Scale(this, 76));
+            _lockPendingStatus.Location = new Point(padding, Fluent.Scale(this, 158));
+            _lockPendingStatus.Size = new Size(width - padding * 2, Fluent.Scale(this, 24));
+            _retryLockPendingButton.Size = new Size(Fluent.Scale(this, 190), Fluent.Scale(this, 36));
+            _retryLockPendingButton.Location = new Point(width - padding - _retryLockPendingButton.Width, height - Fluent.Scale(this, 54));
         }
 
         private void SetupChrome()
@@ -208,7 +317,7 @@ namespace Lain {
 
             AccountView.Columns.AddRange(new DataGridViewColumn[] { _colCreated, _colModified });
             _searchTimer.Tick += (s, e) => { _searchTimer.Stop(); Search(); };
-            _saveTimer.Tick += (s, e) => FlushPendingSave();
+            _saveTimer.Tick += SaveTimer_Tick;
             _idleTimer.Tick += IdleTimer_Tick;
             components.Add(_searchTimer);
             components.Add(_saveTimer);
@@ -994,7 +1103,7 @@ namespace Lain {
 
         private bool CanShowUpdateDialog
         {
-            get { return !_isClosing && !IsDisposed && !Disposing && IsHandleCreated && Visible; }
+            get { return !_lockPending && !_isClosing && !IsDisposed && !Disposing && IsHandleCreated && Visible; }
         }
 
         private async Task CheckForUpdateAsync(bool showStatus)
@@ -1315,6 +1424,7 @@ namespace Lain {
                 IsDialogOpen = false;
             }
 
+            if (IsDisposed || Disposing || _lockPending || Key == null) return;
             if (result == DialogResult.OK)
             {
                 LoadAccounts(saved);
@@ -1346,6 +1456,7 @@ namespace Lain {
                 IsDialogOpen = false;
             }
 
+            if (IsDisposed || Disposing || _lockPending || Key == null) return;
             if (result == DialogResult.OK && saved != null)
             {
                 LoadAccounts(saved);
@@ -1364,8 +1475,9 @@ namespace Lain {
                 LoginForm f = new LoginForm(type);
 
                 IsDialogOpen = true;
-                DialogResult dr = f.ShowDialog();
+                DialogResult dr = f.ShowDialog(this);
                 IsDialogOpen = false;
+                if (IsDisposed || Disposing || _lockPending || Key == null) return false;
 
                 if (dr == DialogResult.Yes)
                 {
@@ -1402,6 +1514,7 @@ namespace Lain {
                         : "This account will be permanently deleted. This can't be undone.";
                 DialogResult dr = FluentMessageBox.Show(this, message, title, MessageBoxButtons.YesNo, MessageBoxIcon.Warning, "Delete", "Cancel", true);
                 IsDialogOpen = false;
+                if (IsDisposed || Disposing || _lockPending || Key == null) return false;
 
                 if (dr == DialogResult.Yes)
                 {
@@ -1456,6 +1569,7 @@ namespace Lain {
                 IsDialogOpen = false;
             }
 
+            if (IsDisposed || Disposing || _lockPending || Key == null) return;
             if (result == DialogResult.OK)
             {
                 LoadAccounts(saved);
@@ -1476,12 +1590,193 @@ namespace Lain {
             }
         }
 
+        private void EnterLockPendingState()
+        {
+            if (_lockPending) return;
+
+            _lockPending = true;
+            SecureClipboard.ClearIfOurs();
+            _searchTimer.Stop();
+            _saveTimer.Stop();
+            timerAutoLock.Stop();
+            _idleTimer.Stop();
+            _viewMenu.Close();
+            moreMenu.Close();
+            helperMenu.Close();
+            if (_updateClient != null && _updateClient.IsBusy)
+            {
+                try { _updateClient.CancelAsync(); }
+                catch (ObjectDisposedException) { }
+            }
+
+            foreach (Control control in Controls)
+            {
+                if (ReferenceEquals(control, _lockPendingOverlay)) continue;
+                control.Enabled = false;
+                control.Visible = false;
+            }
+            // Cancel read-only analysis immediately; its worker observes cancellation before the vault key is disposed.
+            foreach (SecurityReportForm report in Application.OpenForms.OfType<SecurityReportForm>().ToArray())
+                report.PrepareForLock();
+
+            CoverOpenFormsForPendingLock();
+
+            _lockPendingStatus.Text = "Finishing active operations and saving before locking…";
+            _retryLockPendingButton.Enabled = true;
+            _lockPendingOverlay.Visible = true;
+            _lockPendingOverlay.BringToFront();
+            ActiveControl = _retryLockPendingButton;
+        }
+
+        private void CoverOpenFormsForPendingLock()
+        {
+            foreach (Form form in Application.OpenForms.Cast<Form>().ToArray())
+            {
+                if (ReferenceEquals(form, this) || form.IsDisposed || form.Disposing) continue;
+
+                FluentPrompt prompt = form as FluentPrompt;
+                if (prompt != null && prompt.IsRecoveryCodePrompt) continue;
+
+                foreach (Control control in form.Controls)
+                {
+                    control.Enabled = false;
+                    control.Visible = false;
+                }
+
+                Panel overlay = new Panel
+                {
+                    Dock = DockStyle.Fill,
+                    BackColor = Fluent.Background,
+                    TabStop = true,
+                    AccessibleName = "Vault lock pending",
+                    AccessibleDescription = "This Lain window is concealed until pending vault changes can be saved and the vault locked."
+                };
+                FluentLabel message = new FluentLabel
+                {
+                    Dock = DockStyle.Fill,
+                    AutoSize = false,
+                    Font = Fluent.Ui(10.5F),
+                    ForeColor = Fluent.TextSecondary,
+                    BackColor = Fluent.Background,
+                    TextAlign = ContentAlignment.MiddleCenter,
+                    Text = "Lain is finishing an active operation or saving before locking.\nThis window remains concealed until it is safe to lock.",
+                    UseMnemonic = false,
+                    TabStop = false,
+                    AccessibleName = "Vault lock pending",
+                    AccessibleRole = AccessibleRole.StaticText
+                };
+                ModernButton retry = new ModernButton
+                {
+                    Dock = DockStyle.Bottom,
+                    Height = Fluent.Scale(form, 48),
+                    Text = "Retry save and lock",
+                    Variant = ButtonVariant.Primary,
+                    AccessibleName = "Retry saving changes and lock the vault",
+                    AccessibleDescription = "Retry saving the pending vault changes. Lain will lock the vault when saving succeeds."
+                };
+                retry.Click += RetryLockPendingSave_Click;
+                overlay.Controls.Add(message);
+                overlay.Controls.Add(retry);
+                form.Controls.Add(overlay);
+                overlay.BringToFront();
+            }
+        }
+
+        private bool HasActiveSecurityOperation()
+        {
+            foreach (Form form in Application.OpenForms)
+            {
+                LoginForm login = form as LoginForm;
+                if (login != null && login.IsBusy) return true;
+
+                ChangePasswordForm password = form as ChangePasswordForm;
+                if (password != null && password.IsBusy) return true;
+
+                SecurityKeysForm keys = form as SecurityKeysForm;
+                if (keys != null && keys.IsBusy) return true;
+
+                SecurityReportForm report = form as SecurityReportForm;
+                if (report != null && report.IsBusy) return true;
+            }
+            return false;
+        }
+
+        private void ScheduleLockSaveRetry(bool waitingForOperation = false)
+        {
+            if (!_lockPending || IsDisposed || Disposing) return;
+
+            _lockPendingStatus.Text = waitingForOperation
+                ? "Waiting for an active security operation to finish…"
+                : "Save failed. Your changes remain in memory; Lain will retry in a few seconds.";
+            _retryLockPendingButton.Enabled = true;
+            _saveTimer.Stop();
+            _saveTimer.Interval = LockSaveRetryInterval;
+            _saveTimer.Start();
+        }
+
+        private void RetryLockPendingSave_Click(object sender, EventArgs e)
+        {
+            if (!_lockPending || Key == null) return;
+
+            _retryLockPendingButton.Enabled = false;
+            if (HasActiveSecurityOperation())
+            {
+                ScheduleLockSaveRetry(true);
+                return;
+            }
+
+            _lockPendingStatus.Text = "Retrying save…";
+            if (FlushPendingSave(false)) CompleteLock();
+            else ScheduleLockSaveRetry();
+        }
+
+        private void SaveTimer_Tick(object sender, EventArgs e)
+        {
+            if (_lockPending)
+            {
+                if (HasActiveSecurityOperation())
+                {
+                    ScheduleLockSaveRetry(true);
+                    return;
+                }
+
+                if (FlushPendingSave(false)) CompleteLock();
+                else ScheduleLockSaveRetry();
+                return;
+            }
+
+            FlushPendingSave();
+        }
+
         private void Lock()
         {
             if (_isLocking || Key == null) return;
-            if (!FlushPendingSave()) return;
+
+            // Conceal the account view before attempting persistence. If the write fails, do not
+            // leave an unlocked vault visible after a Windows session or power transition.
+            EnterLockPendingState();
+            if (HasActiveSecurityOperation())
+            {
+                ScheduleLockSaveRetry(true);
+                return;
+            }
+
+            if (FlushPendingSave(false)) CompleteLock();
+            else ScheduleLockSaveRetry();
+        }
+
+        private void CompleteLock()
+        {
+            if (_isLocking || Key == null) return;
+            if (HasActiveSecurityOperation())
+            {
+                ScheduleLockSaveRetry(true);
+                return;
+            }
 
             _isLocking = true;
+            _saveTimer.Stop();
+            _saveTimer.Interval = SaveDebounceInterval;
             SecureClipboard.ClearIfOurs();
             timerAutoLock.Stop();
             _idleTimer.Stop();
@@ -1499,12 +1794,8 @@ namespace Lain {
                 loginForm.Dispose();
                 IsDialogOpen = false;
                 _isLocking = false;
-                _idleTimer.Start();
-                if (Options.CurrentOptions.AutoLock)
-                {
-                    TriggerTimer();
-                    timerAutoLock.Start();
-                }
+                // Keep every account window concealed; a failed close-time save is retried below.
+                ScheduleLockSaveRetry();
                 return;
             }
             Program.ShowMainForm();
@@ -2119,12 +2410,16 @@ namespace Lain {
             }
         }
 
-        private bool FlushPendingSave()
+        private bool FlushPendingSave(bool showMessages = true)
         {
             _saveTimer.Stop();
-            if (!_savePending) return Program.SaveVaultIfDirty();
-            if (!Program.SaveSettings()) return false;
+            bool saved = _savePending
+                ? Program.SaveSettings(showMessages)
+                : Program.SaveVaultIfDirty(showMessages);
+            if (!saved) return false;
+
             _savePending = false;
+            _saveTimer.Interval = SaveDebounceInterval;
             return true;
         }
 
@@ -2225,9 +2520,10 @@ namespace Lain {
             finally
             {
                 IsDialogOpen = false;
-                if (refreshSearchAfterDialog && !IsDisposed && !Disposing) Search();
+                if (refreshSearchAfterDialog && !IsDisposed && !Disposing && !_lockPending && Key != null) Search();
             }
 
+            if (IsDisposed || Disposing || _lockPending || Key == null) return;
             if (edit != null)
             {
                 LoadAccounts(edit);
@@ -2333,9 +2629,9 @@ namespace Lain {
                     "Edge: Settings > Profiles > Passwords > Export passwords\n\n" +
                     "Browser CSV exports contain passwords in plain text. Keep the file private and delete it after importing.";
 
-                if (FluentMessageBox.Show(this, instructions, "Import browser accounts",
-                    MessageBoxButtons.YesNo, MessageBoxIcon.Warning, "Choose CSV", "Cancel") != DialogResult.Yes)
-                    return;
+                DialogResult instructionResult = FluentMessageBox.Show(this, instructions, "Import browser accounts",
+                    MessageBoxButtons.YesNo, MessageBoxIcon.Warning, "Choose CSV", "Cancel");
+                if (IsDisposed || Disposing || _lockPending || Key == null || instructionResult != DialogResult.Yes) return;
 
                 using (OpenFileDialog dialog = new OpenFileDialog())
                 {
@@ -2346,6 +2642,7 @@ namespace Lain {
                     dialog.RestoreDirectory = true;
 
                     if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                    if (IsDisposed || Disposing || _lockPending || Key == null) return;
 
                     if (!FlushPendingSave()) return;
                     BrowserAccountImportResult result = BrowserAccountImporter.Import(dialog.FileName, Key, Accounts);
@@ -2413,6 +2710,7 @@ namespace Lain {
             IsDialogOpen = true;
             f.ShowDialog(this);
             IsDialogOpen = false;
+            if (IsDisposed || Disposing || _lockPending || Key == null) return;
             TriggerTimer();
             UpdateAutoLockStatus();
             AccountView.Focus();
@@ -2422,7 +2720,7 @@ namespace Lain {
         {
             AboutForm f = new AboutForm();
             IsDialogOpen = true;
-            f.ShowDialog();
+            f.ShowDialog(this);
             IsDialogOpen = false;
         }
 
@@ -2454,7 +2752,7 @@ namespace Lain {
 
         private void IdleTimer_Tick(object sender, EventArgs e)
         {
-            if (!Options.CurrentOptions.AutoLock || Key == null || _isLocking) return;
+            if (!Options.CurrentOptions.AutoLock || Key == null || _isLocking || _lockPending) return;
 
             LASTINPUTINFO lastInput = new LASTINPUTINFO { cbSize = (uint)Marshal.SizeOf(typeof(LASTINPUTINFO)) };
             if (!GetLastInputInfo(ref lastInput)) return;
@@ -2469,12 +2767,12 @@ namespace Lain {
             timerAutoLock.Stop();
             UpdateAutoLockStatus();
             UpdateClipboardStatus();
-            if (!_isLocking && !_idleTimer.Enabled) _idleTimer.Start();
+            if (!_isLocking && !_lockPending && !_idleTimer.Enabled) _idleTimer.Start();
         }
 
         private void MainForm_Deactivate(object sender, EventArgs e)
         {
-            if (Options.CurrentOptions.AutoLock && !IsDialogOpen && !_isLocking)
+            if (Options.CurrentOptions.AutoLock && !IsDialogOpen && !_isLocking && !_lockPending)
             {
                 TriggerTimer();
                 timerAutoLock.Start();
@@ -2484,13 +2782,15 @@ namespace Lain {
         private void MainForm_Resize(object sender, EventArgs e)
         {
             UpdateAutoLockStatus();
-            if (WindowState == FormWindowState.Minimized && Options.CurrentOptions.LockWhenMinimized)
+            LayoutLockPendingOverlay();
+            if (WindowState == FormWindowState.Minimized && Options.CurrentOptions.LockWhenMinimized && !_lockPending)
                 Lock();
         }
 
         private void MainForm_DpiChanged(object sender, DpiChangedEventArgs e)
         {
             SetFontSize();
+            LayoutLockPendingOverlay();
             actionBar.Height = Fluent.Scale(this, 60);
             actionBar.Padding = new Padding(Fluent.Scale(this, 12), Fluent.Scale(this, 2), Fluent.Scale(this, 16), Fluent.Scale(this, 2));
             _navigationDivider.Size = new Size(Fluent.Scale(this, 1), Fluent.Scale(this, 22));
@@ -2565,10 +2865,26 @@ namespace Lain {
 
         private void MainForm_FormClosing(object sender, FormClosingEventArgs e)
         {
-            // Never silently discard a failed save. Let the user retry later or explicitly discard the
-            // in-memory changes and exit; the encrypted files remain untouched by the discard path.
-            if (!FlushPendingSave())
+            if (HasActiveSecurityOperation())
             {
+                e.Cancel = true;
+                if (_lockPending) ScheduleLockSaveRetry(true);
+                return;
+            }
+
+            // Never silently discard a failed save. In lock-pending mode keep the account view concealed
+            // and avoid opening a save-error dialog over it; the confirmation below is the explicit discard path.
+            if (!FlushPendingSave(!_lockPending))
+            {
+                // A lock transition must never fall back to a visible unlocked window if the final
+                // close-time flush fails after the initial save succeeded.
+                if (_isLocking)
+                {
+                    e.Cancel = true;
+                    ScheduleLockSaveRetry();
+                    return;
+                }
+
                 DialogResult result = FluentMessageBox.Show(this,
                     "Lain could not save the latest changes. Exit without saving and discard those in-memory changes?",
                     "Unsaved changes", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
@@ -2576,6 +2892,7 @@ namespace Lain {
                 if (result != DialogResult.Yes)
                 {
                     e.Cancel = true;
+                    if (_lockPending) ScheduleLockSaveRetry();
                     return;
                 }
 
@@ -2725,6 +3042,15 @@ namespace Lain {
 
         private void MainForm_KeyDown(object sender, KeyEventArgs e)
         {
+            if (_lockPending)
+            {
+                if (e.Alt && e.KeyCode == Keys.F4) return;
+                if (e.Control && e.KeyCode == Keys.S) RetryLockPendingSave_Click(this, EventArgs.Empty);
+                e.Handled = true;
+                e.SuppressKeyPress = true;
+                return;
+            }
+
             if (e.KeyCode == Keys.F1 && e.Modifiers == Keys.None)
             {
                 ShowKeyboardShortcuts();

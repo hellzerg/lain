@@ -14,7 +14,7 @@ namespace Lain {
 
         // Enter current version here
         internal readonly static float Major = 4;
-        internal readonly static float Minor = 0;
+        internal readonly static float Minor = 1;
 
         /* END OF VERSION PROPERTIES */
 
@@ -240,7 +240,14 @@ namespace Lain {
 
         internal static bool SaveSettings()
         {
-            bool saved = TrySaveVault(MainForm.Accounts, true);
+            return SaveSettings(true);
+        }
+
+        // Lock transitions suppress modal save dialogs because the account view is already concealed
+        // and the lock-pending UI provides the retry path.
+        internal static bool SaveSettings(bool showMessages)
+        {
+            bool saved = TrySaveVault(MainForm.Accounts, true, showMessages);
             SaveOptionsSettings();
             return saved;
         }
@@ -268,7 +275,12 @@ namespace Lain {
         // Used by close/lock when an earlier immediate save failed. It does not rewrite a clean vault.
         internal static bool SaveVaultIfDirty()
         {
-            return !_vaultDirty || TrySaveVault(MainForm.Accounts, true);
+            return SaveVaultIfDirty(true);
+        }
+
+        internal static bool SaveVaultIfDirty(bool showMessages)
+        {
+            return !_vaultDirty || TrySaveVault(MainForm.Accounts, true, showMessages);
         }
 
         // Called only after the user explicitly confirms that unsaved in-memory changes may be discarded.
@@ -277,7 +289,7 @@ namespace Lain {
             _vaultDirty = false;
         }
 
-        private static bool TrySaveVault(System.Collections.Generic.List<LainAccount> accounts, bool notifyMainForm)
+        private static bool TrySaveVault(System.Collections.Generic.List<LainAccount> accounts, bool notifyMainForm, bool showMessages = true)
         {
             if (MainForm.Key == null) return !_vaultDirty;
 
@@ -297,14 +309,22 @@ namespace Lain {
                 if (notifyMainForm) MainForm.NotifyVaultSaved();
                 string backupWarning = CryLain.TakeVaultBackupWarning();
                 if (!string.IsNullOrEmpty(backupWarning))
-                    FluentMessageBox.Show(backupWarning, "Lain backup warning", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                {
+                    if (showMessages)
+                        FluentMessageBox.Show(backupWarning, "Lain backup warning", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    else
+                        Debug.WriteLine("[Lain.Backup] " + backupWarning);
+                }
                 return true;
             }
             catch (Exception ex)
             {
                 if (notifyMainForm) MainForm.NotifyVaultSaveFailed();
-                FluentMessageBox.Show("Your accounts could not be saved.\n\nThe vault remains unlocked and your changes are still in memory. Resolve the storage problem and try again.\n\n" + ex.Message,
-                    "Lain", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                if (showMessages)
+                    FluentMessageBox.Show("Your accounts could not be saved.\n\nThe vault remains unlocked and your changes are still in memory. Resolve the storage problem and try again.\n\n" + ex.Message,
+                        "Lain", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                else
+                    Debug.WriteLine("[Lain.Save] Vault save failed while a lock was pending: " + ex);
                 return false;
             }
         }

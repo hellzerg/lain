@@ -81,6 +81,7 @@ namespace Lain.SecurityTests {
             Run("move a legacy Data folder to the Lain folder intact", MigratesLegacyDataFolder);
             Run("move legacy data into an existing empty Lain folder", MigratesLegacyDataFolderIntoEmptyTarget);
             Run("preserve both folders when migration would create a conflict", RefusesConflictingLainFolderMigration);
+            Run("retain unlocked vault state after a failed save and retry it", RetainsVaultAfterFailedSaveAndRetries);
             Run("verify vault files without modifying them", VerifiesVaultFilesWithoutModification);
             Run("verify signed update manifest", VerifiesSignedUpdateManifest);
             Run("reject a tampered signed update manifest", RejectsTamperedUpdateManifest);
@@ -248,6 +249,57 @@ namespace Lain.SecurityTests {
             finally
             {
                 if (Directory.Exists(root)) Directory.Delete(root, true);
+            }
+        }
+
+        static void RetainsVaultAfterFailedSaveAndRetries()
+        {
+            string lainFolder = Required.LainFolder;
+            bool lainFolderExisted = Directory.Exists(lainFolder);
+            if (lainFolderExisted && Directory.GetFileSystemEntries(lainFolder).Length != 0)
+                throw new InvalidOperationException("The security-test Lain folder must be empty before creating a test vault.");
+
+            VaultKey key = null;
+            try
+            {
+                key = CryLain.CreateVault("Lain-Security-Tests-Lock-Retry-2026!");
+                List<LainAccount> accounts = new List<LainAccount>();
+                LainAccount account = new LainAccount(
+                    key.Encrypt("Retry test account"),
+                    key.Encrypt("retry-test@example.invalid"),
+                    key.Encrypt("Not-a-real-password"),
+                    key.Encrypt("https://example.invalid/"),
+                    key.Encrypt("Pending changes must survive a failed save."));
+                accounts.Add(account);
+                MainForm.Key = key;
+                MainForm.Accounts = accounts;
+
+                using (new FileStream(Required.LainVault, FileMode.Open, FileAccess.Read, FileShare.None))
+                {
+                    True(!global::Lain.Program.SaveSettings(false), "a save unexpectedly succeeded while the vault file was exclusively locked");
+                    True(ReferenceEquals(key, MainForm.Key), "a failed save discarded the unlocked vault key");
+                    True(ReferenceEquals(accounts, MainForm.Accounts), "a failed save replaced the in-memory account collection");
+                    True(accounts.Count == 1 && ReferenceEquals(account, accounts[0]), "a failed save discarded the pending account data");
+                    True(!global::Lain.Program.SaveVaultIfDirty(false), "the failed save was not retained as dirty for retry");
+                }
+
+                True(CryLain.VerifyVaultFile(Required.LainVault, key), "the failed save modified or damaged the original vault");
+                True(global::Lain.Program.SaveVaultIfDirty(false), "the pending vault save did not succeed after the file lock was released");
+                True(CryLain.VerifyVaultFile(Required.LainVault, key), "the retried vault did not pass integrity verification");
+            }
+            finally
+            {
+                global::Lain.Program.DiscardPendingVaultChanges();
+                MainForm.Key = null;
+                MainForm.Accounts = new List<LainAccount>();
+                if (key != null) key.Dispose();
+
+                if (Directory.Exists(lainFolder))
+                {
+                    foreach (string file in Directory.GetFiles(lainFolder)) File.Delete(file);
+                    if (!lainFolderExisted && Directory.GetFileSystemEntries(lainFolder).Length == 0)
+                        Directory.Delete(lainFolder);
+                }
             }
         }
 

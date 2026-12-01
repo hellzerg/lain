@@ -97,7 +97,7 @@ Data copied from Lain uses the secure clipboard path: clipboard-history/cloud-sy
 
 ## Automatic locking
 
-When automatic locking is enabled, Lain locks after the configured period without system keyboard or mouse input, including while its window remains in the foreground. It also retains a background timeout: if Lain loses focus, it locks after the same interval even when the computer is otherwise active. Lain locks immediately when the Windows session is locked, a remote session disconnects, or the device is suspending. **Lock when Lain is minimized** is an additional optional setting. Clipboard content owned by Lain is cleared whenever the vault locks.
+When automatic locking is enabled, Lain locks after the configured period without system keyboard or mouse input, including while its window remains in the foreground. It also retains a background timeout: if Lain loses focus, it locks after the same interval even when the computer is otherwise active. Lain locks immediately when the Windows session is locked, a remote session disconnects, or the device is suspending. **Lock when Lain is minimized** is an additional optional setting. Clipboard content owned by Lain is cleared whenever the vault locks. During a lock transition, Lain first conceals its open windows and waits for active authentication, password-change, security-key, and security-report operations to finish. It then saves pending vault changes before locking. If saving fails, changes remain in memory and Lain retries automatically; the user can also retry from the lock-pending screen. A one-time recovery-code prompt remains available until the code is acknowledged as saved.
 
 ## Keyboard shortcuts
 

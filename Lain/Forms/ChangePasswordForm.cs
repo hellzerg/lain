@@ -9,6 +9,8 @@ namespace Lain {
         bool _busy;
         readonly int _minimumPasswordLength;
 
+        internal bool IsBusy { get { return _busy; } }
+
         public ChangePasswordForm()
         {
             InitializeComponent();
@@ -145,7 +147,6 @@ namespace Lain {
             }
             catch (VaultRestoreException ex)
             {
-                SetBusy(false);
                 string details = ex.Message;
                 AggregateException failures = ex.InnerException as AggregateException;
                 if (failures != null)
@@ -159,6 +160,7 @@ namespace Lain {
                 }
                 FluentMessageBox.Show(this, details, "Vault recovery required", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 ShowMessage("Vault recovery is required. See the error dialog for the recovery-file location.", Fluent.Danger);
+                SetBusy(false);
             }
             catch (Exception ex)
             {

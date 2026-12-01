@@ -12,6 +12,8 @@ namespace Lain {
         FluentTextBox _input;
         ModernButton _ok;
 
+        internal bool IsRecoveryCodePrompt { get; private set; }
+
         FluentPrompt(string title, string glyph, Color glyphColor, string message)
         {
             SuspendLayout();
@@ -90,6 +92,7 @@ namespace Lain {
             using (FluentPrompt f = new FluentPrompt("Save your recovery code", Fluent.Glyphs.Shield, Fluent.Caution,
                 "Without your keys, this code and your master password are the only way in. It won't be shown again."))
             {
+                f.IsRecoveryCodePrompt = true;
                 Card card = new Card { Location = new Point(30, 116), Size = new Size(384, 64) };
                 FluentLabel recoveryLabel = new FluentLabel
                 {

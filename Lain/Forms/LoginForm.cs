@@ -89,6 +89,8 @@ namespace Lain {
 
         bool IsLogin { get { return _type == LoginType.Login; } }
 
+        internal bool IsBusy { get { return _busy; } }
+
         private void SetBusy(bool busy)
         {
             Cursor = busy ? Cursors.WaitCursor : Cursors.Default;
@@ -197,16 +199,16 @@ namespace Lain {
             }
             catch (WebAuthn.WebAuthnException ex)
             {
-                SetBusy(false);
                 if (!ex.Cancelled) FluentMessageBox.Show(this, ex.Message, "Security key error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                SetBusy(false);
                 FocusInput();
                 return;
             }
             catch (Exception ex)
             {
-                SetBusy(false);
                 FluentMessageBox.Show(this, ex.Message, IsLogin ? "Vault unlock failed" : "Authentication failed",
                     MessageBoxButtons.OK, MessageBoxIcon.Error);
+                SetBusy(false);
                 return;
             }
             SetBusy(false);

@@ -28,8 +28,12 @@ namespace Lain {
         KeyMode _mode;
         List<SecurityKeyInfo> _keys = new List<SecurityKeyInfo>();
         bool _busy;
+        bool _runInProgress;
+        bool _recoveryFlowPending;
         bool _showPassword;
         bool _keyConfigurationError;
+
+        internal bool IsBusy { get { return _busy || _runInProgress || _recoveryFlowPending; } }
 
         public SecurityKeysForm()
         {
@@ -306,9 +310,10 @@ namespace Lain {
         // Runs an operation off the UI thread with busy state; returns false (after reporting) when it failed.
         private async Task<bool> Run(string status, Action work)
         {
-            SetBusy(true, status);
+            _runInProgress = true;
             try
             {
+                SetBusy(true, status);
                 await Task.Run(work);
                 SetBusy(false, string.Empty);
                 return true;
@@ -347,7 +352,8 @@ namespace Lain {
             }
             finally
             {
-                ShowVaultBackupWarning();
+                try { ShowVaultBackupWarning(); }
+                finally { _runInProgress = false; }
             }
             return false;
         }
@@ -355,9 +361,19 @@ namespace Lain {
         private bool CheckSession(out VaultKey session)
         {
             session = MainForm.Key;
-            if (session != null) return true;
+            if (session != null && !MainForm.IsLockPending) return true;
             Close();
             return false;
+        }
+
+        private bool SessionStillActive(VaultKey session)
+        {
+            return session != null && ReferenceEquals(MainForm.Key, session) && !MainForm.IsLockPending;
+        }
+
+        private void ShowRecoveryCode(string code)
+        {
+            FluentPrompt.ShowRecoveryCode(this, code);
         }
 
         // Registers a credential and reads its PRF secret: one touch when Windows and the key can evaluate the PRF during
@@ -395,39 +411,47 @@ namespace Lain {
             if (from == KeyMode.Off)
             {
                 string name = FluentPrompt.AskText(this, "Name your key", "A name helps you tell your keys apart, e.g. \"YubiKey on keychain\".", DefaultKeyName, "Key name", 60, "Continue");
-                if (name == null) return;
+                if (name == null || !SessionStillActive(session)) return;
 
                 List<LainAccount> snapshot = new List<LainAccount>(MainForm.Accounts);
                 string code = null;
                 VaultKey newKey = null;
                 List<LainAccount> accounts = null;
-                bool ok = await Run(EnrollPrompt, () =>
+                _recoveryFlowPending = true;
+                try
                 {
-                    WebAuthn.Credential credential;
-                    byte[] prf, salt;
-                    Enroll(hwnd, session, password, name, new List<byte[]>(), out credential, out prf, out salt);
-                    try
+                    bool ok = await Run(EnrollPrompt, () =>
                     {
-                        newKey = CryLain.EnableSecurityKeys(session, snapshot, password, target, name, credential, prf, salt, out code, out accounts);
-                    }
-                    finally
+                        WebAuthn.Credential credential;
+                        byte[] prf, salt;
+                        Enroll(hwnd, session, password, name, new List<byte[]>(), out credential, out prf, out salt);
+                        try
+                        {
+                            newKey = CryLain.EnableSecurityKeys(session, snapshot, password, target, name, credential, prf, salt, out code, out accounts);
+                        }
+                        finally
+                        {
+                            Array.Clear(prf, 0, prf.Length);
+                        }
+                    });
+                    if (!ok) return;
+                    MainForm.ReplaceVault(session, newKey, accounts);
+                    if (code != null)
                     {
-                        Array.Clear(prf, 0, prf.Length);
+                        try { ShowRecoveryCode(code); }
+                        finally { code = null; }
                     }
-                });
-                if (!ok) return;
-                MainForm.ReplaceVault(session, newKey, accounts);
-                if (code != null)
-                {
-                    try { FluentPrompt.ShowRecoveryCode(this, code); }
-                    finally { code = null; }
+                    ShowMessage("\u2713  Security keys are on.", Fluent.Success);
                 }
-                ShowMessage("\u2713  Security keys are on.", Fluent.Success);
+                finally
+                {
+                    _recoveryFlowPending = false;
+                }
             }
             else if (target == KeyMode.Off)
             {
                 if (FluentMessageBox.Show(this, "Your vault will be re-encrypted with the master password only, and your registered security keys will be forgotten.",
-                    "Turn off security keys?", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, "Turn off", "Cancel") != DialogResult.Yes) return;
+                    "Turn off security keys?", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, "Turn off", "Cancel") != DialogResult.Yes || !SessionStillActive(session)) return;
 
                 List<LainAccount> snapshot = new List<LainAccount>(MainForm.Accounts);
                 VaultKey newKey = null;
@@ -440,14 +464,22 @@ namespace Lain {
             else
             {
                 string code = null;
-                bool ok = await Run("Updating\u2026", () => code = CryLain.SetKeyMode(session, password, target));
-                if (!ok) return;
-                if (code != null)
+                _recoveryFlowPending = true;
+                try
                 {
-                    try { FluentPrompt.ShowRecoveryCode(this, code); }
-                    finally { code = null; }
+                    bool ok = await Run("Updating\u2026", () => code = CryLain.SetKeyMode(session, password, target));
+                    if (!ok) return;
+                    if (code != null)
+                    {
+                        try { ShowRecoveryCode(code); }
+                        finally { code = null; }
+                    }
+                    ShowMessage(target == KeyMode.Both ? "\u2713  Your password and a security key are now both needed." : "\u2713  Your password or a security key now unlocks the vault.", Fluent.Success);
                 }
-                ShowMessage(target == KeyMode.Both ? "\u2713  Your password and a security key are now both needed." : "\u2713  Your password or a security key now unlocks the vault.", Fluent.Success);
+                finally
+                {
+                    _recoveryFlowPending = false;
+                }
             }
         }
 
@@ -460,7 +492,7 @@ namespace Lain {
             if (password == null) return;
 
             string name = FluentPrompt.AskText(this, "Name your key", "A name helps you tell your keys apart, e.g. \"Backup YubiKey\".", DefaultKeyName + " " + (_keys.Count + 1), "Key name", 60, "Continue");
-            if (name == null) return;
+            if (name == null || !SessionStillActive(session)) return;
 
             IntPtr hwnd = Handle;
             List<byte[]> exclude = CredentialIds(_keys);
@@ -490,7 +522,7 @@ namespace Lain {
             if (password == null) return;
 
             if (FluentMessageBox.Show(this, "\u201C" + key.Name + "\u201D will no longer unlock this vault.", "Remove this key?",
-                MessageBoxButtons.YesNo, MessageBoxIcon.Warning, "Remove", "Cancel", true) != DialogResult.Yes) return;
+                MessageBoxButtons.YesNo, MessageBoxIcon.Warning, "Remove", "Cancel", true) != DialogResult.Yes || !SessionStillActive(session)) return;
 
             bool ok = await Run("Removing\u2026", () => CryLain.RemoveSecurityKey(session, password, key.CredentialId));
             if (ok) ShowMessage("\u2713  \u201C" + key.Name + "\u201D was removed.", Fluent.Success);
@@ -503,7 +535,7 @@ namespace Lain {
             if (!CheckSession(out session)) return;
 
             string name = FluentPrompt.AskText(this, "Rename key", "Choose a new name for this security key.", key.Name, "Key name", 60);
-            if (name == null || name == key.Name) return;
+            if (name == null || name == key.Name || !SessionStillActive(session)) return;
 
             await Run("Saving\u2026", () => CryLain.RenameSecurityKey(session, key.CredentialId, name));
         }
@@ -517,13 +549,21 @@ namespace Lain {
             if (password == null) return;
 
             if (FluentMessageBox.Show(this, "Your current recovery code will stop working.", "Make a new recovery code?",
-                MessageBoxButtons.YesNo, MessageBoxIcon.Question, "Continue", "Cancel") != DialogResult.Yes) return;
+                MessageBoxButtons.YesNo, MessageBoxIcon.Question, "Continue", "Cancel") != DialogResult.Yes || !SessionStillActive(session)) return;
 
             string code = null;
-            bool ok = await Run("Updating\u2026", () => code = CryLain.RegenerateRecoveryCode(session, password));
-            if (!ok) return;
-            try { FluentPrompt.ShowRecoveryCode(this, code); }
-            finally { code = null; }
+            _recoveryFlowPending = true;
+            try
+            {
+                bool ok = await Run("Updating\u2026", () => code = CryLain.RegenerateRecoveryCode(session, password));
+                if (!ok) return;
+                try { ShowRecoveryCode(code); }
+                finally { code = null; }
+            }
+            finally
+            {
+                _recoveryFlowPending = false;
+            }
             ShowMessage("\u2713  Your new recovery code is active.", Fluent.Success);
         }
 
