@@ -4,8 +4,7 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Text;
 
-namespace Lain
-{
+namespace Lain {
     /*
      * Lain.vault - one file for the whole vault
      *
@@ -18,14 +17,16 @@ namespace Lain
      *  Vaults stored as separate files (Lain.serial + Lain.data [+ Lain.keys]) are packed into Lain.vault the first
      *  time they unlock; the old files are kept as backups for a few unlocks and then wiped.
      */
-    internal static partial class CryLain
-    {
+    internal static partial class CryLain {
         static readonly byte[] BoxMagic = Encoding.ASCII.GetBytes("LAINBOX1");
         const int MaxVaultSize = 512 * 1024 * 1024;
+        const int VaultBackupRetention = 1;
+        const string VaultBackupPrefix = "Lain.vault.backup-";
+        const string VaultBackupFileName = "Lain.vault.bak";
         const string SplitTag = ".split-";
+        static string _vaultBackupWarning;
 
-        sealed class VaultFiles
-        {
+        sealed class VaultFiles {
             internal byte[] Data;   // null only for a split vault whose data file is missing (an empty vault)
             internal byte[] Keys;   // null when security keys are off
             internal bool Merged;   // true when read from Lain.vault
@@ -34,7 +35,7 @@ namespace Lain
         // True when there is a vault (of any version) to unlock.
         internal static bool VaultExists()
         {
-            return File.Exists(Required.LainVault) || File.Exists(Required.LainSerial);
+            return File.Exists(Required.LainVault) || File.Exists(Required.LainSerial) || GetVaultBackupFiles().Length > 0;
         }
 
         static bool HasKeyFile()
@@ -42,20 +43,365 @@ namespace Lain
             return LoadFiles().Keys != null;
         }
 
+        static VaultFiles LoadVaultFile(string path)
+        {
+            FileInfo info = new FileInfo(path);
+            if (info.Length <= 0 || info.Length > MaxVaultSize)
+                throw new InvalidDataException("The vault file has an invalid size and cannot be read safely.");
+
+            byte[] box = File.ReadAllBytes(path);
+            try
+            {
+                if (box.Length == 0 || box.Length > MaxVaultSize)
+                    throw new InvalidDataException("The encrypted vault backup has an invalid size.");
+
+                VaultFiles files = ParseBox(box);
+                HeaderOf(files);
+                if (files.Keys != null) ReadKeyFile(files.Keys);
+                return files;
+            }
+            finally
+            {
+                Array.Clear(box, 0, box.Length);
+            }
+        }
+
         static VaultFiles LoadFiles()
         {
+            InvalidDataException primaryError = null;
             if (File.Exists(Required.LainVault))
             {
-                FileInfo info = new FileInfo(Required.LainVault);
-                if (info.Length > MaxVaultSize) throw new InvalidDataException("The vault file (Lain.vault) is too large to be a Lain vault.");
-                return ParseBox(File.ReadAllBytes(Required.LainVault));
+                try { return LoadVaultFile(Required.LainVault); }
+                catch (InvalidDataException ex) { primaryError = ex; }
             }
+
+            string[] backups = GetVaultBackupFiles();
+            foreach (string backup in backups)
+            {
+                try { return LoadVaultFile(backup); }
+                catch (InvalidDataException) { }
+            }
+
+            if (primaryError != null) throw primaryError;
+            if (backups.Length > 0)
+                throw new InvalidDataException("No valid encrypted vault backup could be read.");
 
             return new VaultFiles
             {
                 Data = File.Exists(Required.LainData) ? File.ReadAllBytes(Required.LainData) : null,
                 Keys = File.Exists(Required.LainKeys) ? File.ReadAllBytes(Required.LainKeys) : null
             };
+        }
+
+        internal static string[] GetVaultBackupFiles()
+        {
+            return GetVaultBackupFiles(Required.LainFolder);
+        }
+
+        internal static string[] GetVaultBackupFiles(string directory)
+        {
+            if (string.IsNullOrEmpty(directory) || !Directory.Exists(directory)) return new string[0];
+
+            List<string> files = new List<string>(4);
+            string rollingBackup = Path.Combine(directory, VaultBackupFileName);
+            if (File.Exists(rollingBackup)) files.Add(rollingBackup);
+
+            // Read snapshots produced by earlier versions so an existing vault remains recoverable after
+            // upgrading. New saves create only the single rolling backup above.
+            string[] legacyFiles = Directory.GetFiles(directory, VaultBackupPrefix + "*.bak");
+            Array.Sort(legacyFiles, StringComparer.Ordinal);
+            Array.Reverse(legacyFiles);
+            files.AddRange(legacyFiles);
+            return files.ToArray();
+        }
+
+        internal static string CreateVaultBackupSnapshot(string directory, byte[] box)
+        {
+            if (box == null) throw new ArgumentNullException("box");
+            if (box.Length == 0 || box.Length > MaxVaultSize) throw new InvalidDataException("The encrypted vault snapshot has an invalid size.");
+            Directory.CreateDirectory(directory);
+
+            string path = Path.Combine(directory, VaultBackupFileName);
+            WriteAtomic(path, box);
+            if (!FileMatches(path, box)) throw new IOException("the encrypted backup does not match the vault snapshot");
+            return path;
+        }
+
+        internal static void PruneVaultBackups(string directory, int retention)
+        {
+            if (retention < 1) throw new ArgumentOutOfRangeException("retention");
+            string[] backups = GetVaultBackupFiles(directory);
+            for (int i = retention; i < backups.Length; i++)
+            {
+                try
+                {
+                    // These files contain only authenticated ciphertext, so deleting an expired generation
+                    // is sufficient and avoids overwriting an entire large vault during every save.
+                    File.SetAttributes(backups[i], FileAttributes.Normal);
+                    File.Delete(backups[i]);
+                    if (File.Exists(backups[i])) throw new IOException("the encrypted backup still exists after deletion");
+                }
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is System.Security.SecurityException)
+                {
+                    throw new IOException("An older encrypted vault backup could not be retired: " + Path.GetFileName(backups[i]), ex);
+                }
+            }
+        }
+
+        static List<string> GetVaultCandidates()
+        {
+            List<string> candidates = new List<string>();
+            if (File.Exists(Required.LainVault)) candidates.Add(Required.LainVault);
+            candidates.AddRange(GetVaultBackupFiles());
+            return candidates;
+        }
+
+        static bool IsVaultBackup(string path)
+        {
+            return !string.Equals(path, Required.LainVault, StringComparison.OrdinalIgnoreCase);
+        }
+
+        static void EnsureInitialVaultBackup(VaultKey key)
+        {
+            if (!File.Exists(Required.LainVault)) return;
+
+            string backupPath = Path.Combine(Required.LainFolder, VaultBackupFileName);
+            if (File.Exists(backupPath) && IsUsableVaultBackup(backupPath, key))
+            {
+                PruneVaultBackups(Required.LainFolder, VaultBackupRetention);
+                return;
+            }
+
+            FileInfo info = new FileInfo(Required.LainVault);
+            if (info.Length <= 0 || info.Length > MaxVaultSize)
+                throw new InvalidDataException("The current vault has an invalid size and cannot be backed up safely.");
+
+            byte[] current = File.ReadAllBytes(Required.LainVault);
+            List<LainAccount> verifiedAccounts = null;
+            VaultFiles files = null;
+            try
+            {
+                if (current.Length == 0 || current.Length > MaxVaultSize)
+                    throw new InvalidDataException("The current vault has an invalid size and cannot be backed up safely.");
+
+                files = ParseBox(current);
+                verifiedAccounts = ReadData(key, files.Data);
+                VerifyVaultKeyMaterial(key, files);
+
+                CreateVaultBackupSnapshot(Required.LainFolder, current);
+                PruneVaultBackups(Required.LainFolder, VaultBackupRetention);
+                _vaultBackupWarning = null;
+            }
+            finally
+            {
+                if (verifiedAccounts != null)
+                {
+                    foreach (LainAccount account in verifiedAccounts) account.Forget();
+                    verifiedAccounts.Clear();
+                }
+                if (files != null)
+                {
+                    if (files.Data != null) Array.Clear(files.Data, 0, files.Data.Length);
+                    if (files.Keys != null) Array.Clear(files.Keys, 0, files.Keys.Length);
+                }
+                Array.Clear(current, 0, current.Length);
+            }
+        }
+
+        static bool IsUsableVaultBackup(string path, VaultKey key)
+        {
+            return VerifyVaultFile(path, key);
+        }
+
+        // Verifies the complete encrypted container with the current unlocked key. This is read-only.
+        internal static bool VerifyVaultFile(string path, VaultKey key)
+        {
+            if (string.IsNullOrWhiteSpace(path)) throw new ArgumentException("A vault file path is required.", "path");
+            if (key == null) throw new ArgumentNullException("key");
+
+            VaultFiles files = null;
+            List<LainAccount> accounts = null;
+            try
+            {
+                files = LoadVaultFile(path);
+                accounts = ReadData(key, files.Data);
+                VerifyVaultKeyMaterial(key, files);
+                return true;
+            }
+            catch (Exception ex) when (ex is InvalidDataException || ex is CryptographicException || ex is IOException || ex is UnauthorizedAccessException || ex is System.Security.SecurityException)
+            {
+                return false;
+            }
+            finally
+            {
+                if (accounts != null)
+                {
+                    foreach (LainAccount account in accounts) account.Forget();
+                    accounts.Clear();
+                }
+                if (files != null)
+                {
+                    if (files.Data != null) Array.Clear(files.Data, 0, files.Data.Length);
+                    if (files.Keys != null) Array.Clear(files.Keys, 0, files.Keys.Length);
+                }
+            }
+        }
+
+        // Verifies the active vault and each retained encrypted backup without restoring or modifying any file.
+        internal static string VerifyVaultIntegrity(VaultKey key, out bool allVerified)
+        {
+            if (key == null) throw new ArgumentNullException("key");
+
+            StringBuilder report = new StringBuilder();
+            allVerified = true;
+
+            if (File.Exists(Required.LainVault))
+            {
+                bool primaryVerified = VerifyVaultFile(Required.LainVault, key);
+                report.Append("Active vault: ")
+                    .AppendLine(primaryVerified ? "Verified" : "Could not be read or authenticated with the current unlock key");
+                allVerified &= primaryVerified;
+            }
+            else
+            {
+                report.AppendLine("Active vault: Not found");
+                allVerified = false;
+            }
+
+            string[] backups = GetVaultBackupFiles();
+            if (backups.Length == 0)
+            {
+                report.AppendLine("Encrypted backups: None found");
+                report.AppendLine("No retained encrypted backup is available as a recovery copy.");
+                allVerified = false;
+            }
+            else
+            {
+                report.AppendLine("Encrypted backups:");
+                foreach (string backup in backups)
+                {
+                    bool backupVerified = VerifyVaultFile(backup, key);
+                    report.Append("  ")
+                        .Append(Path.GetFileName(backup))
+                        .Append(": ")
+                        .AppendLine(backupVerified ? "Verified" : "Could not be read or authenticated with the current unlock key");
+                    allVerified &= backupVerified;
+                }
+            }
+
+            report.AppendLine();
+            report.AppendLine("Verified means the container integrity, encrypted account data and key material were authenticated with the current unlock key.");
+            report.AppendLine("Not verified means the file could not be read or authenticated with the current unlock key. A backup may use key material from before a master-password or security-key change; this result alone does not prove corruption.");
+            report.Append("This check is read-only. Files were not restored or modified.");
+            return report.ToString();
+        }
+
+        static List<LainAccount> RestoreVaultBackup(string path, VaultKey key)
+        {
+            FileInfo info = new FileInfo(path);
+            if (info.Length <= 0 || info.Length > MaxVaultSize)
+                throw new InvalidDataException("The encrypted vault backup has an invalid size.");
+
+            byte[] box = File.ReadAllBytes(path);
+            try
+            {
+                if (box.Length == 0 || box.Length > MaxVaultSize)
+                    throw new InvalidDataException("The encrypted vault backup has an invalid size.");
+
+                // Authenticate and return accounts from the exact bytes that will be restored. Do not rely on
+                // an earlier read of the backup path, which could have changed between the two operations.
+                VaultFiles files = ParseBox(box);
+                List<LainAccount> accounts = ReadData(key, files.Data);
+                VerifyVaultKeyMaterial(key, files);
+
+                WriteAtomic(Required.LainVault, box);
+                if (!FileMatches(Required.LainVault, box))
+                    throw new IOException("the restored vault does not match its authenticated backup");
+
+                return accounts;
+            }
+            finally
+            {
+                Array.Clear(box, 0, box.Length);
+            }
+        }
+
+        static bool SameUnlockMaterial(VaultFiles left, VaultFiles right)
+        {
+            if ((left.Keys == null) != (right.Keys == null)) return false;
+
+            if (left.Keys != null)
+            {
+                // Keyed vaults derive access from the authenticated key-slot section; data-header metadata can
+                // legitimately change during a format upgrade without changing the vault key.
+                return FixedTimeEquals(left.Keys, right.Keys);
+            }
+
+            // Password-only vaults derive their key from the KDF parameters. Compare the verifier as well so a
+            // damaged primary header does not hide a valid backup using the same salt and iteration count.
+            VaultHeader a = HeaderOf(left);
+            VaultHeader b = HeaderOf(right);
+            return a.Iterations == b.Iterations && a.KdfId == b.KdfId &&
+                FixedTimeEquals(a.Salt, b.Salt) && FixedTimeEquals(a.Verifier, b.Verifier);
+        }
+
+        static bool HasDifferentUnlockMaterial(VaultFiles files, List<string> candidates, int nextIndex)
+        {
+            for (int i = nextIndex; i < candidates.Count; i++)
+            {
+                try
+                {
+                    VaultFiles next = LoadVaultFile(candidates[i]);
+                    if (!SameUnlockMaterial(files, next)) return true;
+                }
+                catch (Exception ex) when (ex is InvalidDataException || ex is IOException || ex is UnauthorizedAccessException || ex is System.Security.SecurityException) { return true; }
+            }
+            return false;
+        }
+
+        static void VerifyVaultKeyMaterial(VaultKey key, VaultFiles files)
+        {
+            VaultHeader header = HeaderOf(files);
+            byte[] verifierLabel = VerifierLabelFor(header);
+            byte[] expectedVerifier = key.Mac(verifierLabel);
+            try
+            {
+                if (!FixedTimeEquals(expectedVerifier, header.Verifier))
+                    throw new InvalidDataException("The vault on disk no longer matches the unlocked vault key.");
+            }
+            finally
+            {
+                // VerifierLabelFor returns shared, immutable label constants. Do not clear them here:
+                // doing so would corrupt the label used by every later save in this process.
+                Array.Clear(expectedVerifier, 0, expectedVerifier.Length);
+            }
+
+            if (files.Keys == null) return;
+
+            KeyFile keyFile = ReadKeyFile(files.Keys);
+            byte[] expectedMac = key.Mac(keyFile.Body);
+            try
+            {
+                if (!FixedTimeEquals(expectedMac, keyFile.Mac))
+                    throw new InvalidDataException("The security-key section on disk no longer matches the unlocked vault.");
+            }
+            finally
+            {
+                Array.Clear(expectedMac, 0, expectedMac.Length);
+            }
+        }
+
+        static VaultFiles LoadVaultForSave(VaultKey key)
+        {
+            if (key == null) throw new ArgumentNullException("key");
+            if (!File.Exists(Required.LainVault))
+                throw new FileNotFoundException("The active vault is missing. Lock and unlock Lain to run recovery before saving.", Required.LainVault);
+
+            // Saving never performs recovery. Recovery is an unlock-time operation; a normal save must
+            // authenticate only the active vault and must not silently replace it with an older snapshot.
+            VaultFiles files = LoadVaultFile(Required.LainVault);
+            VerifyVaultKeyMaterial(key, files);
+            return files;
         }
 
         static VaultHeader HeaderOf(VaultFiles files)
@@ -114,12 +460,79 @@ namespace Lain
             return b[at] | (b[at + 1] << 8) | (b[at + 2] << 16) | (b[at + 3] << 24);
         }
 
-        // Writes Lain.vault atomically and verifies it in bounded memory.
-        static void WriteVault(byte[] data, byte[] keys)
+        // Writes the encrypted container atomically and verifies it before attempting a new recovery generation.
+        // A backup failure does not invalidate the verified primary commit; the previous generations remain usable.
+        // Key-factor changes pass keepBackupHistory=false and replace the old history after the new factors verify.
+        static void WriteVault(byte[] data, byte[] keys, bool keepBackupHistory = true)
         {
             byte[] box = BuildBox(data, keys);
-            WriteAtomic(Required.LainVault, box);
-            if (!FileMatches(Required.LainVault, box)) throw new IOException("the written vault file does not match");
+            try
+            {
+                if (box.Length == 0 || box.Length > MaxVaultSize) throw new InvalidDataException("The vault has an invalid size and cannot be stored safely.");
+                WriteAtomic(Required.LainVault, box);
+                if (!FileMatches(Required.LainVault, box)) throw new IOException("the written vault file does not match");
+
+                _vaultBackupWarning = null;
+                if (keepBackupHistory)
+                {
+                    try
+                    {
+                        CreateVaultBackupSnapshot(Required.LainFolder, box);
+                        PruneVaultBackups(Required.LainFolder, VaultBackupRetention);
+                    }
+                    catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is InvalidDataException || ex is System.Security.SecurityException)
+                    {
+                        _vaultBackupWarning = "The vault was saved and verified, but Lain could not finish rotating encrypted backups. Existing recovery files were left in place where possible. Run Verify vault integrity to check the active vault and retained backups.\n\n" + ex.Message;
+                    }
+                }
+            }
+            finally
+            {
+                Array.Clear(box, 0, box.Length);
+            }
+        }
+
+        internal static string TakeVaultBackupWarning()
+        {
+            string warning = _vaultBackupWarning;
+            _vaultBackupWarning = null;
+            return warning;
+        }
+
+        // Creates a new recovery point under the current key factors and only then retires older generations.
+        // The serialized data and key sections are authenticated before any previous recovery point is retired.
+        // A cleanup failure can leave fewer old generations, but the caller rolls back the primary vault.
+        static void ResetVaultBackups(VaultKey key)
+        {
+            FileInfo info = new FileInfo(Required.LainVault);
+            if (info.Length <= 0 || info.Length > MaxVaultSize)
+                throw new InvalidDataException("The current vault has an invalid size and cannot be backed up safely.");
+
+            byte[] box = File.ReadAllBytes(Required.LainVault);
+            string current = null;
+            try
+            {
+                VaultFiles files = ParseBox(box);
+                ReadData(key, files.Data);
+                VerifyVaultKeyMaterial(key, files);
+
+                current = CreateVaultBackupSnapshot(Required.LainFolder, box);
+                string[] backups = GetVaultBackupFiles();
+                for (int i = 0; i < backups.Length; i++)
+                {
+                    if (!string.Equals(backups[i], current, StringComparison.OrdinalIgnoreCase) && !WipeFile(backups[i]))
+                        throw new IOException("an older encrypted backup could not be retired");
+                }
+            }
+            catch
+            {
+                if (current != null) WipeFile(current);
+                throw;
+            }
+            finally
+            {
+                Array.Clear(box, 0, box.Length);
+            }
         }
 
         static bool FileMatches(string path, byte[] expected)
@@ -185,7 +598,7 @@ namespace Lain
                     NoteSuccessfulUnlock();
                     return key;
                 }
-                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is CryptographicException || ex is InvalidDataException)
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is CryptographicException || ex is InvalidDataException || ex is System.Security.SecurityException)
                 {
                     if (replacementKey != null) replacementKey.Dispose();
                     NoteSuccessfulUnlock();
@@ -239,7 +652,7 @@ namespace Lain
                     }
                 }
             }
-            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is CryptographicException || ex is InvalidDataException)
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is CryptographicException || ex is InvalidDataException || ex is System.Security.SecurityException)
             {
                 RestoreVaultFile(backup, hadVault);
                 if (!hadVault)

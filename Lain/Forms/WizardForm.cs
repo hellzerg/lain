@@ -1,12 +1,8 @@
 ﻿using System;
-using System.Drawing;
-using System.IO;
 using System.Windows.Forms;
 
-namespace Lain
-{
-    public sealed partial class WizardForm : Form
-    {
+namespace Lain {
+    public sealed partial class WizardForm : Form {
         bool _showPassword = false;
 
         public WizardForm()
@@ -22,18 +18,30 @@ namespace Lain
             Fluent.SetPlaceholder(txtVerify, "Type it again");
             Fluent.SetEye(pictureBox1, false);
             Fluent.SetEye(pictureBox2, false);
+            pictureBox1.AccessibleName = "Show master password";
+            pictureBox1.AccessibleDescription = "Toggle visibility of the master password";
+            pictureBox1.TabIndex = 1;
+            pictureBox2.AccessibleName = "Show password confirmation";
+            pictureBox2.AccessibleDescription = "Toggle visibility of the password confirmation";
+            pictureBox2.TabIndex = 1;
+            btnOk.AccessibleName = "Create vault";
+            btnExit.AccessibleName = "Exit Lain setup";
             lblIntro.ForeColor = Fluent.TextSecondary;
             FormClosed += (s, e) => ClearFields();
             Fluent.StyleDialog(this);
         }
 
-        private void PasswordVisibility()
+        private void PasswordVisibility(FluentTextBox focusTarget)
         {
             _showPassword = !_showPassword;
             txtPassword.UseSystemPasswordChar = !_showPassword;
             txtVerify.UseSystemPasswordChar = !_showPassword;
             Fluent.SetEye(pictureBox1, _showPassword);
             Fluent.SetEye(pictureBox2, _showPassword);
+            pictureBox1.AccessibleName = _showPassword ? "Hide master password" : "Show master password";
+            pictureBox2.AccessibleName = _showPassword ? "Hide password confirmation" : "Show password confirmation";
+            focusTarget.Focus();
+            focusTarget.SelectionStart = focusTarget.TextLength;
         }
 
         private void Register()
@@ -55,7 +63,8 @@ namespace Lain
                 catch (Exception ex)
                 {
                     Cursor = Cursors.Default;
-                    FluentMessageBox.Show(ex.Message, "ERROR: Creating account", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    FluentMessageBox.Show(this, "Lain couldn't create the vault.\n\n" + ex.Message,
+                        "Vault creation failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 }
             }
         }
@@ -124,12 +133,12 @@ namespace Lain
 
         private void pictureBox1_Click(object sender, EventArgs e)
         {
-            PasswordVisibility();
+            PasswordVisibility(txtPassword);
         }
 
         private void pictureBox2_Click(object sender, EventArgs e)
         {
-            PasswordVisibility();
+            PasswordVisibility(txtVerify);
         }
     }
 }

@@ -2,10 +2,8 @@
 using System.Collections.Generic;
 using System.Security.Cryptography;
 
-namespace Lain
-{
-    public static class RandomPassword
-    {
+namespace Lain {
+    public static class RandomPassword {
         const int DEFAULT_MIN_PASSWORD_LENGTH = 8;
         const int DEFAULT_MAX_PASSWORD_LENGTH = 10;
 
@@ -16,7 +14,9 @@ namespace Lain
         internal const int MaxSymbols = 32;
 
         static string _symbols = DefaultSymbols;
+        const string AmbiguousCharacters = "0Oo1Il";
 
+        public static bool ExcludeAmbiguousCharacters { get; set; }
         public static bool WithUpperChars { get; set; } = true;
         public static bool WithLowerChars { get; set; } = true;
         public static bool WithNumbers { get; set; } = true;
@@ -93,11 +93,10 @@ namespace Lain
         static string Build(RandomNumberGenerator rng, int length, int minPerType)
         {
             List<string> groups = new List<string>(4);
-            if (WithLowerChars) groups.Add(PASSWORD_CHARS_LCASE);
-            if (WithUpperChars) groups.Add(PASSWORD_CHARS_UCASE);
-            if (WithNumbers) groups.Add(PASSWORD_CHARS_NUMERIC);
-            string symbols = _symbols;
-            if (WithSpecialChars && symbols.Length > 0) groups.Add(symbols);
+            if (WithLowerChars) AddCharacterGroup(groups, PASSWORD_CHARS_LCASE);
+            if (WithUpperChars) AddCharacterGroup(groups, PASSWORD_CHARS_UCASE);
+            if (WithNumbers) AddCharacterGroup(groups, PASSWORD_CHARS_NUMERIC);
+            if (WithSpecialChars && _symbols.Length > 0) AddCharacterGroup(groups, _symbols);
             if (groups.Count == 0) return string.Empty;
 
             int perType = Math.Min(minPerType, length / groups.Count);
@@ -121,6 +120,17 @@ namespace Lain
             string result = new string(password);
             Array.Clear(password, 0, password.Length);
             return result;
+        }
+
+        static void AddCharacterGroup(List<string> groups, string characters)
+        {
+            if (ExcludeAmbiguousCharacters)
+            {
+                for (int i = 0; i < AmbiguousCharacters.Length; i++)
+                    characters = characters.Replace(AmbiguousCharacters[i].ToString(), string.Empty);
+            }
+
+            if (characters.Length > 0) groups.Add(characters);
         }
 
         // Uniform integer in [0, max) using rejection sampling (no modulo bias).

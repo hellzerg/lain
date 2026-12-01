@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Windows.Forms;
@@ -48,7 +48,7 @@ namespace Lain
         {
             try
             {
-                Clipboard.SetText(txtReport.Text);
+                SecureClipboard.CopySecret(txtReport.Text);
             }
             catch { }
         }

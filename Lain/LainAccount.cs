@@ -1,9 +1,5 @@
-﻿using System;
-
-namespace Lain
-{
-    public sealed class LainAccount
-    {
+﻿namespace Lain {
+    public sealed class LainAccount {
         string _Name;
         string _Email;
         string _Password;

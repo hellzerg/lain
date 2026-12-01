@@ -1,15 +1,14 @@
 ﻿using System;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Reflection;
 using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 
-namespace Lain
-{
-    static class Program
-    {
+namespace Lain {
+    static class Program {
         /* VERSION PROPERTIES */
         /* DO NOT LEAVE THEM EMPTY */
 
@@ -20,17 +19,19 @@ namespace Lain
         /* END OF VERSION PROPERTIES */
 
         static ApplicationContext _mainContext = new ApplicationContext();
+        static MainForm _closeHandlerForm;
+        static bool _vaultDirty;
 
         const string _jsonAssembly = @"Lain.Newtonsoft.Json.dll";
 
         internal static string GetCurrentVersionToString()
         {
-            return Major.ToString() + "." + Minor.ToString();
+            return Major.ToString(CultureInfo.InvariantCulture) + "." + Minor.ToString(CultureInfo.InvariantCulture);
         }
 
         internal static float GetCurrentVersion()
         {
-            return float.Parse(GetCurrentVersionToString());
+            return float.Parse(GetCurrentVersionToString(), CultureInfo.InvariantCulture);
         }
 
         const string _mutexGuid = @"{DEADMOON-1EFD7B9A-D5FD-677G-B4B3-0118C612AE19-LAIN}";
@@ -50,10 +51,7 @@ namespace Lain
             {
                 if (_notRunning)
                 {
-                    if (!Directory.Exists(Required.DataFolder))
-                    {
-                        Required.Deploy();
-                    }
+                    Required.Deploy();
 
                     Options.LoadSettings();
 
@@ -156,7 +154,15 @@ namespace Lain
                         _mainContext.MainForm = new LoginForm(LoginType.Login);
                     }
 
-                    Application.Run(_mainContext);
+                    try
+                    {
+                        Application.Run(_mainContext);
+                    }
+                    finally
+                    {
+                        // Covers secrets copied from setup/login dialogs when no vault window is open.
+                        SecureClipboard.ClearIfOurs();
+                    }
                 }
                 else
                 {
@@ -217,35 +223,101 @@ namespace Lain
         internal static void SetMainForm(Form form)
         {
             _mainContext.MainForm = form;
-            form.FormClosed += form_FormClosed;
+            MainForm mainForm = form as MainForm;
+            if (mainForm != null && !ReferenceEquals(_closeHandlerForm, mainForm))
+            {
+                mainForm.FormClosed += mainForm_FormClosed;
+                _closeHandlerForm = mainForm;
+            }
         }
 
-        private static void form_FormClosed(object sender, FormClosedEventArgs e)
+        private static void mainForm_FormClosed(object sender, FormClosedEventArgs e)
         {
-            SaveSettings();
+            // MainForm_FormClosing has already committed all dirty vault state. Never write again here.
+            CloseVault();
+            if (ReferenceEquals(_closeHandlerForm, sender)) _closeHandlerForm = null;
         }
 
-        internal static void SaveSettings()
+        internal static bool SaveSettings()
         {
+            bool saved = TrySaveVault(MainForm.Accounts, true);
+            SaveOptionsSettings();
+            return saved;
+        }
+
+        // Persists a candidate account collection before it is committed to MainForm.Accounts.
+        internal static bool SaveAccounts(System.Collections.Generic.List<LainAccount> accounts)
+        {
+            if (accounts == null) throw new ArgumentNullException("accounts");
+            if (MainForm.Key == null) throw new InvalidOperationException("The vault was locked before the account could be saved.");
+            bool wasDirty = _vaultDirty;
+            bool saved = TrySaveVault(accounts, false);
+            // A candidate collection has not been published to MainForm.Accounts yet. If its save fails,
+            // only preserve dirty state that already belonged to the live collection.
+            if (!saved) _vaultDirty = wasDirty;
+            SaveOptionsSettings();
+            return saved;
+        }
+
+        internal static void SaveOptionsSettings()
+        {
+            try { Options.SaveSettings(); }
+            catch (Exception ex) { Debug.WriteLine("[Lain] Settings could not be saved: " + ex); }
+        }
+
+        // Used by close/lock when an earlier immediate save failed. It does not rewrite a clean vault.
+        internal static bool SaveVaultIfDirty()
+        {
+            return !_vaultDirty || TrySaveVault(MainForm.Accounts, true);
+        }
+
+        // Called only after the user explicitly confirms that unsaved in-memory changes may be discarded.
+        internal static void DiscardPendingVaultChanges()
+        {
+            _vaultDirty = false;
+        }
+
+        private static bool TrySaveVault(System.Collections.Generic.List<LainAccount> accounts, bool notifyMainForm)
+        {
+            if (MainForm.Key == null) return !_vaultDirty;
+
+            _vaultDirty = true;
+            if (notifyMainForm) MainForm.NotifyVaultSaveStarted();
             try
             {
-                // nothing to save while the vault is locked; it was saved when it was locked
-                if (MainForm.Key != null) CryLain.SaveVault(MainForm.Key, MainForm.Accounts);
+                Stopwatch saveTimer = Stopwatch.StartNew();
+                try { CryLain.SaveVault(MainForm.Key, accounts); }
+                finally
+                {
+                    saveTimer.Stop();
+                    Debug.WriteLine("[Lain.Perf] Encrypted vault save: " + saveTimer.ElapsedMilliseconds + " ms");
+                }
+
+                _vaultDirty = false;
+                if (notifyMainForm) MainForm.NotifyVaultSaved();
+                string backupWarning = CryLain.TakeVaultBackupWarning();
+                if (!string.IsNullOrEmpty(backupWarning))
+                    FluentMessageBox.Show(backupWarning, "Lain backup warning", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return true;
             }
             catch (Exception ex)
             {
-                FluentMessageBox.Show("Your accounts could not be saved.\n\n" + ex.Message, "Lain", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            }
-            finally
-            {
-                Options.SaveSettings();
+                if (notifyMainForm) MainForm.NotifyVaultSaveFailed();
+                FluentMessageBox.Show("Your accounts could not be saved.\n\nThe vault remains unlocked and your changes are still in memory. Resolve the storage problem and try again.\n\n" + ex.Message,
+                    "Lain", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return false;
             }
         }
 
-        // Saves, then drops the vault key and decrypted-capable data from memory.
+        // Called only after MainForm_FormClosing has successfully flushed all pending changes.
         internal static void CloseVault()
         {
-            SaveSettings();
+            if (_vaultDirty)
+            {
+                Debug.WriteLine("[Lain] Refusing to dispose the vault key while unsaved changes remain.");
+                return;
+            }
+
             if (MainForm.Key != null) MainForm.Key.Dispose();
             MainForm.Key = null;
             foreach (LainAccount a in MainForm.Accounts) a.Forget();

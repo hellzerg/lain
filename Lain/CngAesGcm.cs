@@ -3,12 +3,10 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 
-namespace Lain
-{
+namespace Lain {
     // AES-256-GCM adapter over Windows CNG for the .NET Framework 4.8 target.
     // The key object and algorithm provider live for the lifetime of this instance.
-    internal sealed class CngAesGcm : IDisposable
-    {
+    internal sealed class CngAesGcm : IDisposable {
         const string AlgorithmAes = "AES";
         const string PropertyChainingMode = "ChainingMode";
         const string ChainingModeGcm = "ChainingModeGCM";
@@ -25,16 +23,14 @@ namespace Lain
         bool _disposed;
 
         [StructLayout(LayoutKind.Sequential)]
-        struct AuthTagLengths
-        {
+        struct AuthTagLengths {
             internal uint Minimum;
             internal uint Maximum;
             internal uint Increment;
         }
 
         [StructLayout(LayoutKind.Sequential, Pack = 8)]
-        struct AuthenticatedCipherModeInfo
-        {
+        struct AuthenticatedCipherModeInfo {
             internal uint cbSize;
             internal uint dwInfoVersion;
             internal IntPtr pbNonce;
@@ -312,8 +308,7 @@ namespace Lain
             }
         }
 
-        sealed class PinnedBuffers : IDisposable
-        {
+        sealed class PinnedBuffers : IDisposable {
             GCHandle _nonceHandle;
             GCHandle _aadHandle;
             GCHandle _tagHandle;

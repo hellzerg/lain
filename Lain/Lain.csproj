@@ -67,8 +67,10 @@
     <Compile Include="Controls\MoonCheck.cs" />
     <Compile Include="Controls\MoonMenuRenderer.cs" />
     <Compile Include="Controls\MoonRadio.cs" />
+    <Compile Include="AccountCollectionTransaction.cs" />
     <Compile Include="AccountMeta.cs" />
     <Compile Include="BreachCheck.cs" />
+    <Compile Include="BrowserAccountImporter.cs" />
     <Compile Include="CryLain.cs" />
     <Compile Include="CryLain.Keys.cs" />
     <Compile Include="CryLain.Store.cs" />
@@ -92,6 +94,7 @@
     <Compile Include="PasswordStrength.cs" />
     <Compile Include="EmbeddedAssembly.cs" />
     <Compile Include="Enums.cs" />
+    <Compile Include="ExternalLinkPolicy.cs" />
     <Compile Include="LainAccount.cs" />
     <Compile Include="Forms\LoginForm.cs">
       <SubType>Form</SubType>
@@ -122,6 +125,7 @@
     <Compile Include="Required.cs" />
     <Compile Include="SecureClipboard.cs" />
     <Compile Include="LegacyVaultReader.cs" />
+    <Compile Include="UpdateManifest.cs" />
     <Compile Include="Utilities.cs" />
     <Compile Include="Forms\WizardForm.cs">
       <SubType>Form</SubType>

@@ -3,10 +3,8 @@ using System.Collections.Generic;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
-namespace Lain
-{
-    public sealed partial class ChangePasswordForm : Form
-    {
+namespace Lain {
+    public sealed partial class ChangePasswordForm : Form {
         bool _showPassword;
         bool _busy;
         readonly int _minimumPasswordLength;
@@ -26,10 +24,18 @@ namespace Lain
             Fluent.SetPlaceholder(txtCurrent, "The password you unlock Lain with");
             Fluent.SetPlaceholder(txtNew, "Choose a strong password");
             Fluent.SetPlaceholder(txtVerify, "Type it again");
-            foreach (IconLabel eye in new[] { eyeCurrent, eyeNew, eyeVerify })
+            IconLabel[] eyes = { eyeCurrent, eyeNew, eyeVerify };
+            FluentTextBox[] passwordFields = { txtCurrent, txtNew, txtVerify };
+            string[] eyeNames = { "current password", "new password", "password confirmation" };
+            for (int i = 0; i < eyes.Length; i++)
             {
+                IconLabel eye = eyes[i];
+                FluentTextBox focusTarget = passwordFields[i];
                 Fluent.SetEye(eye, false);
-                eye.Click += (s, e) => TogglePasswordVisibility();
+                eye.AccessibleName = "Show " + eyeNames[i];
+                eye.AccessibleDescription = "Toggle visibility of the " + eyeNames[i];
+                eye.TabIndex = 1;
+                eye.Click += (s, e) => TogglePasswordVisibility(focusTarget);
             }
             lblIntro.ForeColor = Fluent.TextSecondary;
             keyIcon.GlyphColor = Fluent.Accent;
@@ -44,11 +50,19 @@ namespace Lain
             Fluent.StyleDialog(this);
         }
 
-        private void TogglePasswordVisibility()
+        private void TogglePasswordVisibility(FluentTextBox focusTarget)
         {
             _showPassword = !_showPassword;
             foreach (FluentTextBox t in new[] { txtCurrent, txtNew, txtVerify }) t.UseSystemPasswordChar = !_showPassword;
-            foreach (IconLabel eye in new[] { eyeCurrent, eyeNew, eyeVerify }) Fluent.SetEye(eye, _showPassword);
+            IconLabel[] eyes = { eyeCurrent, eyeNew, eyeVerify };
+            string[] eyeNames = { "current password", "new password", "password confirmation" };
+            for (int i = 0; i < eyes.Length; i++)
+            {
+                Fluent.SetEye(eyes[i], _showPassword);
+                eyes[i].AccessibleName = (_showPassword ? "Hide " : "Show ") + eyeNames[i];
+            }
+            focusTarget.Focus();
+            focusTarget.SelectionStart = focusTarget.TextLength;
         }
 
         private void ShowMessage(string text, System.Drawing.Color color)
@@ -121,9 +135,30 @@ namespace Lain
 
                 MainForm.ReplaceVault(oldKey, newKey, accounts);
 
+                string backupWarning = CryLain.TakeVaultBackupWarning();
+                if (!string.IsNullOrEmpty(backupWarning))
+                    FluentMessageBox.Show(this, backupWarning, "Vault backup warning", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+
                 SetBusy(false);
                 DialogResult = DialogResult.OK;
                 Close();
+            }
+            catch (VaultRestoreException ex)
+            {
+                SetBusy(false);
+                string details = ex.Message;
+                AggregateException failures = ex.InnerException as AggregateException;
+                if (failures != null)
+                {
+                    int index = 0;
+                    foreach (Exception failure in failures.Flatten().InnerExceptions)
+                    {
+                        details += Environment.NewLine + Environment.NewLine +
+                            (index++ == 0 ? "Vault update failure: " : "Restoration failure: ") + failure.Message;
+                    }
+                }
+                FluentMessageBox.Show(this, details, "Vault recovery required", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                ShowMessage("Vault recovery is required. See the error dialog for the recovery-file location.", Fluent.Danger);
             }
             catch (Exception ex)
             {

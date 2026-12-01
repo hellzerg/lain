@@ -3,12 +3,10 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Windows.Forms;
 
-namespace Lain
-{
+namespace Lain {
     // Flat, rounded-highlight renderer for context menus with a fixed icon column,
     // vertically centered icons/text and right-aligned shortcuts.
-    internal sealed class MoonMenuRenderer : ToolStripProfessionalRenderer
-    {
+    internal sealed class MoonMenuRenderer : ToolStripProfessionalRenderer {
         internal MoonMenuRenderer() : base(new MoonColors())
         {
             RoundedEdges = false;
@@ -74,12 +72,25 @@ namespace Lain
         {
             if (!e.Item.Selected || !e.Item.Enabled) return;
 
-            RectangleF r = new RectangleF(1.5f, 1.5f, e.Item.Width - 3f, e.Item.Height - 3f);
+            // Use one inset capsule for every row so hover states share the same left/right
+            // alignment and read as a soft, rounded bubble rather than a rectangular stripe.
+            float insetX = Scale(e.Item, 3);
+            float insetY = Scale(e.Item, 2);
+            RectangleF bounds = new RectangleF(
+                insetX,
+                insetY,
+                Math.Max(0f, e.Item.Width - insetX * 2f),
+                Math.Max(0f, e.Item.Height - insetY * 2f));
+
+            if (bounds.Width <= 0f || bounds.Height <= 0f) return;
+
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            using (GraphicsPath path = Fluent.RoundedRect(r, Scale(e.Item, 4)))
-            using (SolidBrush b = new SolidBrush(Fluent.ControlHover))
+            using (GraphicsPath path = Fluent.RoundedRect(bounds, bounds.Height / 2f))
+            using (SolidBrush fill = new SolidBrush(Fluent.MenuItemHover))
+            using (Pen outline = new Pen(Fluent.MenuItemHoverBorder))
             {
-                e.Graphics.FillPath(b, path);
+                e.Graphics.FillPath(fill, path);
+                e.Graphics.DrawPath(outline, path);
             }
         }
 
@@ -167,8 +178,7 @@ namespace Lain
         }
     }
 
-    internal sealed class MoonColors : ProfessionalColorTable
-    {
+    internal sealed class MoonColors : ProfessionalColorTable {
         public override Color SeparatorLight { get { return Fluent.Border; } }
         public override Color SeparatorDark { get { return Fluent.Border; } }
         public override Color ToolStripDropDownBackground { get { return Fluent.Menu; } }

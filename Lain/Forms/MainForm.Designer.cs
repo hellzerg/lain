@@ -65,9 +65,6 @@
             this.btnCopyUser = new Lain.ModernButton();
             this.btnCopyPassword = new Lain.ModernButton();
             this.btnOpenLink = new Lain.ModernButton();
-            this.actionDivider = new System.Windows.Forms.Panel();
-            this.btnModify = new Lain.ModernButton();
-            this.btnRemove = new Lain.ModernButton();
             this.helperPanel = new System.Windows.Forms.Panel();
             this.leftPanel = new Lain.Card();
             this.AccountView = new Lain.FluentGrid();
@@ -127,14 +124,14 @@
             // 
             this.openLinkBtn.Name = "openLinkBtn";
             this.openLinkBtn.ShortcutKeyDisplayString = "Ctrl+E";
-            this.openLinkBtn.Text = "Open link";
+            this.openLinkBtn.Text = "Open website";
             this.openLinkBtn.Click += new System.EventHandler(this.openLinkBtn_Click);
             // 
             // favoriteMenuItem
             // 
             this.favoriteMenuItem.Name = "favoriteMenuItem";
             this.favoriteMenuItem.ShortcutKeyDisplayString = "Ctrl+D";
-            this.favoriteMenuItem.Text = "Add to favorites";
+            this.favoriteMenuItem.Text = "Pin account";
             this.favoriteMenuItem.Click += new System.EventHandler(this.favorite_Click);
             // 
             // toolStripSeparator1
@@ -285,6 +282,7 @@
             this.clearPic.IconSize = 8F;
             this.clearPic.Name = "clearPic";
             this.clearPic.Size = new System.Drawing.Size(30, 30);
+            this.clearPic.TabIndex = 1;
             this.clearPic.Visible = false;
             this.clearPic.Click += new System.EventHandler(this.clearPic_Click);
             // 
@@ -351,9 +349,6 @@
             this.actionBar.Controls.Add(this.btnCopyPassword);
             this.actionBar.Controls.Add(this.btnOpenLink);
             this.actionBar.Controls.Add(this.btnFavorite);
-            this.actionBar.Controls.Add(this.actionDivider);
-            this.actionBar.Controls.Add(this.btnModify);
-            this.actionBar.Controls.Add(this.btnRemove);
             this.actionBar.Dock = System.Windows.Forms.DockStyle.Top;
             this.actionBar.Name = "actionBar";
             this.actionBar.Padding = new System.Windows.Forms.Padding(12, 2, 16, 6);
@@ -396,7 +391,7 @@
             this.btnOpenLink.Name = "btnOpenLink";
             this.btnOpenLink.Padding = new System.Windows.Forms.Padding(10, 0, 10, 0);
             this.btnOpenLink.TabIndex = 2;
-            this.btnOpenLink.Text = "Open link";
+            this.btnOpenLink.Text = "Open website";
             this.btnOpenLink.Variant = Lain.ButtonVariant.Subtle;
             this.btnOpenLink.Click += new System.EventHandler(this.openLinkBtn_Click);
             // 
@@ -409,41 +404,9 @@
             this.btnFavorite.Name = "btnFavorite";
             this.btnFavorite.Padding = new System.Windows.Forms.Padding(10, 0, 10, 0);
             this.btnFavorite.TabIndex = 3;
-            this.btnFavorite.Text = "Favorite";
+            this.btnFavorite.Text = "Pin";
             this.btnFavorite.Variant = Lain.ButtonVariant.Subtle;
             this.btnFavorite.Click += new System.EventHandler(this.favorite_Click);
-            // 
-            // actionDivider
-            // 
-            this.actionDivider.Margin = new System.Windows.Forms.Padding(8, 7, 10, 0);
-            this.actionDivider.Name = "actionDivider";
-            this.actionDivider.Size = new System.Drawing.Size(1, 20);
-            // 
-            // btnModify
-            // 
-            this.btnModify.AutoSize = true;
-            this.btnModify.AutoSizeMode = System.Windows.Forms.AutoSizeMode.GrowAndShrink;
-            this.btnModify.Glyph = "\uE70F";
-            this.btnModify.Margin = new System.Windows.Forms.Padding(0, 0, 2, 0);
-            this.btnModify.Name = "btnModify";
-            this.btnModify.Padding = new System.Windows.Forms.Padding(10, 0, 10, 0);
-            this.btnModify.TabIndex = 4;
-            this.btnModify.Text = "Edit";
-            this.btnModify.Variant = Lain.ButtonVariant.Subtle;
-            this.btnModify.Click += new System.EventHandler(this.btnModify_Click);
-            // 
-            // btnRemove
-            // 
-            this.btnRemove.AutoSize = true;
-            this.btnRemove.AutoSizeMode = System.Windows.Forms.AutoSizeMode.GrowAndShrink;
-            this.btnRemove.Glyph = "\uE74D";
-            this.btnRemove.Margin = new System.Windows.Forms.Padding(0);
-            this.btnRemove.Name = "btnRemove";
-            this.btnRemove.Padding = new System.Windows.Forms.Padding(10, 0, 10, 0);
-            this.btnRemove.TabIndex = 5;
-            this.btnRemove.Text = "Delete";
-            this.btnRemove.Variant = Lain.ButtonVariant.Danger;
-            this.btnRemove.Click += new System.EventHandler(this.btnRemove_Click);
             // 
             // helperPanel
             // 
@@ -458,7 +421,7 @@
             this.leftPanel.Controls.Add(this.AccountView);
             this.leftPanel.Dock = System.Windows.Forms.DockStyle.Fill;
             this.leftPanel.Name = "leftPanel";
-            this.leftPanel.Padding = new System.Windows.Forms.Padding(4, 2, 4, 4);
+            this.leftPanel.Padding = new System.Windows.Forms.Padding(6, 4, 6, 6);
             this.leftPanel.TabIndex = 0;
             // 
             // AccountView
@@ -473,7 +436,7 @@
             this.AccountView.ColumnHeadersBorderStyle = System.Windows.Forms.DataGridViewHeaderBorderStyle.None;
             headerStyle.Alignment = System.Windows.Forms.DataGridViewContentAlignment.MiddleLeft;
             headerStyle.Font = Fluent.UiSemibold(9.5F);
-            headerStyle.Padding = new System.Windows.Forms.Padding(10, 0, 10, 0);
+            headerStyle.Padding = new System.Windows.Forms.Padding(12, 0, 12, 0);
             headerStyle.WrapMode = System.Windows.Forms.DataGridViewTriState.False;
             this.AccountView.ColumnHeadersDefaultCellStyle = headerStyle;
             this.AccountView.ColumnHeadersHeight = 40;
@@ -487,7 +450,7 @@
             this.AccountView.ContextMenuStrip = this.helperMenu;
             cellStyle.Alignment = System.Windows.Forms.DataGridViewContentAlignment.MiddleLeft;
             cellStyle.Font = Fluent.Ui(11F);
-            cellStyle.Padding = new System.Windows.Forms.Padding(10, 0, 10, 0);
+            cellStyle.Padding = new System.Windows.Forms.Padding(12, 0, 12, 0);
             cellStyle.WrapMode = System.Windows.Forms.DataGridViewTriState.False;
             this.AccountView.DefaultCellStyle = cellStyle;
             this.AccountView.Dock = System.Windows.Forms.DockStyle.Fill;
@@ -500,7 +463,7 @@
             this.AccountView.RowTemplate.Height = 38;
             this.AccountView.SelectionMode = System.Windows.Forms.DataGridViewSelectionMode.FullRowSelect;
             this.AccountView.ShowCellErrors = false;
-            this.AccountView.ShowCellToolTips = false;
+            this.AccountView.ShowCellToolTips = true;
             this.AccountView.ShowEditingIcon = false;
             this.AccountView.StandardTab = true;
             this.AccountView.TabIndex = 0;
@@ -510,22 +473,25 @@
             // 
             // Column1
             // 
-            this.Column1.HeaderText = "Title";
-            this.Column1.MinimumWidth = 80;
+            this.Column1.FillWeight = 34F;
+            this.Column1.HeaderText = "Account";
+            this.Column1.MinimumWidth = 120;
             this.Column1.Name = "Column1";
             this.Column1.ReadOnly = true;
             // 
             // Column2
             // 
+            this.Column2.FillWeight = 38F;
             this.Column2.HeaderText = "Username";
-            this.Column2.MinimumWidth = 80;
+            this.Column2.MinimumWidth = 140;
             this.Column2.Name = "Column2";
             this.Column2.ReadOnly = true;
             // 
             // Column3
             // 
+            this.Column3.FillWeight = 28F;
             this.Column3.HeaderText = "Password";
-            this.Column3.MinimumWidth = 80;
+            this.Column3.MinimumWidth = 120;
             this.Column3.Name = "Column3";
             this.Column3.ReadOnly = true;
             // 
@@ -601,7 +567,7 @@
             this.MinimumSize = new System.Drawing.Size(780, 480);
             this.Name = "MainForm";
             this.StartPosition = System.Windows.Forms.FormStartPosition.CenterScreen;
-            this.Text = "Lain";
+            this.Text = "Lain - Military-grade password manager";
             this.Activated += new System.EventHandler(this.MainForm_Activated);
             this.Deactivate += new System.EventHandler(this.MainForm_Deactivate);
             this.FormClosing += new System.Windows.Forms.FormClosingEventHandler(this.MainForm_FormClosing);
@@ -656,9 +622,6 @@
         private Lain.ModernButton btnCopyUser;
         private Lain.ModernButton btnCopyPassword;
         private Lain.ModernButton btnOpenLink;
-        private System.Windows.Forms.Panel actionDivider;
-        private Lain.ModernButton btnModify;
-        private Lain.ModernButton btnRemove;
         private System.Windows.Forms.Panel helperPanel;
         private Lain.Card leftPanel;
         internal Lain.FluentGrid AccountView;

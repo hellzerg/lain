@@ -6,8 +6,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Windows.Forms;
 
-namespace Lain
-{
+namespace Lain {
     /*
      * Current vault format v4
      *
@@ -28,8 +27,7 @@ namespace Lain
      * migrated automatically the first time they are unlocked. The v1 data is read by LegacyVaultReader, a
      * strict parser that never instantiates types from the file.
      */
-    internal static partial class CryLain
-    {
+    internal static partial class CryLain {
         // Legacy v1 only: salt for the login hash. Can be overridden from the command-line or Lain.salt.
         internal static string SALT = "e3080105715443ef14ef2a09be11fa9d";
 
@@ -52,8 +50,7 @@ namespace Lain
         static readonly byte[] LegacyVerifierLabel = Encoding.UTF8.GetBytes("lain-vault-verifier-v2");
         static readonly byte[] CurrentVerifierLabel = Encoding.UTF8.GetBytes("lain-vault-verifier-v4|kdf=1|aead=2|kem=0");
 
-        sealed class VaultHeader
-        {
+        sealed class VaultHeader {
             internal int Iterations;
             internal byte[] Salt;
             internal byte[] Verifier;
@@ -68,9 +65,18 @@ namespace Lain
 
         internal static bool IsModernVault()
         {
-            return File.Exists(Required.LainVault)
+            return File.Exists(Required.LainVault) || GetVaultBackupFiles().Length > 0
                 || (File.Exists(Required.LainSerial) && File.ReadAllText(Required.LainSerial).StartsWith(SerialPrefix, StringComparison.Ordinal))
                 || HasModernData();
+        }
+
+        static string _vaultRecoveryMessage;
+
+        internal static string TakeVaultRecoveryMessage()
+        {
+            string message = _vaultRecoveryMessage;
+            _vaultRecoveryMessage = null;
+            return message;
         }
 
         // Creates a new, empty vault protected by the given master password.
@@ -108,33 +114,137 @@ namespace Lain
         }
 
         // Unlocks with the factors the vault's key mode needs (see CryLain.Keys.cs); null when they are wrong.
+        // If the current container is damaged, each retained encrypted generation is authenticated before recovery.
         internal static VaultKey Unlock(UnlockFactor factor, out List<LainAccount> accounts)
         {
             accounts = null;
+            _vaultRecoveryMessage = null;
             if (!VaultExists()) return null;
 
-            string password = factor.Password;
-            if (!IsModernVault()) return string.IsNullOrEmpty(password) ? null : MigrateLegacy(password, out accounts);
-
-            VaultFiles files = LoadFiles();
-            if (files.Keys != null) return UnlockKeyed(factor, files, out accounts);
-            if (string.IsNullOrEmpty(password)) return null;
-
-            VaultHeader header = HeaderOf(files);
-            VaultKey key = OpenKey(password, header);
-            if (key == null) return null;
-
-            try
+            string password = factor == null ? null : factor.Password;
+            if (!IsModernVault())
             {
-                accounts = files.Data != null ? ReadData(key, files.Data) : new List<LainAccount>();
-                key = CompleteUnlock(key, header, files, ref accounts, factor);
-                return key;
+                if (string.IsNullOrEmpty(password)) return null;
+                VaultKey migratedKey = MigrateLegacy(password, out accounts);
+                if (migratedKey != null)
+                {
+                    _vaultRecoveryMessage = TakeVaultBackupWarning();
+                }
+                return migratedKey;
             }
-            catch
+
+            List<string> candidates = GetVaultCandidates();
+            if (candidates.Count == 0)
             {
-                key.Dispose();
-                throw;
+                VaultFiles splitFiles = LoadFiles();
+                if (splitFiles.Keys != null) return UnlockKeyed(factor, splitFiles, Required.LainVault, out accounts);
+                if (string.IsNullOrEmpty(password)) return null;
+                VaultHeader splitHeader = HeaderOf(splitFiles);
+                VaultKey splitKey = OpenKey(password, splitHeader);
+                if (splitKey == null) return null;
+                try
+                {
+                    accounts = splitFiles.Data != null ? ReadData(splitKey, splitFiles.Data) : new List<LainAccount>();
+                    splitKey = CompleteUnlock(splitKey, splitHeader, splitFiles, ref accounts, factor);
+                    return splitKey;
+                }
+                catch
+                {
+                    splitKey.Dispose();
+                    throw;
+                }
             }
+
+            Exception firstFailure = null;
+            for (int i = 0; i < candidates.Count; i++)
+            {
+                VaultFiles files;
+                try
+                {
+                    files = LoadVaultFile(candidates[i]);
+                }
+                catch (Exception ex) when (ex is InvalidDataException || ex is IOException || ex is UnauthorizedAccessException || ex is System.Security.SecurityException)
+                {
+                    if (firstFailure == null) firstFailure = ex;
+                    continue;
+                }
+
+                VaultKey key = null;
+                bool integrityFailure = false;
+                try
+                {
+                    if (files.Keys != null)
+                    {
+                        key = UnlockKeyed(factor, files, candidates[i], out accounts);
+                    }
+                    else if (!string.IsNullOrEmpty(password))
+                    {
+                        VaultHeader header = HeaderOf(files);
+                        key = OpenKey(password, header);
+                        if (key != null)
+                        {
+                            if (IsVaultBackup(candidates[i]))
+                            {
+                                accounts = RestoreVaultBackup(candidates[i], key);
+                                files = LoadVaultFile(Required.LainVault);
+                                header = HeaderOf(files);
+                            }
+                            else
+                            {
+                                accounts = files.Data != null ? ReadData(key, files.Data) : new List<LainAccount>();
+                            }
+                            key = CompleteUnlock(key, header, files, ref accounts, factor);
+                        }
+                    }
+
+                    if (key != null)
+                    {
+                        if (IsVaultBackup(candidates[i]))
+                            _vaultRecoveryMessage = "The active vault file was missing or damaged. Lain restored a backup that passed integrity verification, and its account data was authenticated before restoration. After unlocking, use More > Verify vault integrity to inspect the active vault and retained backups.";
+
+                        if (File.Exists(Required.LainVault))
+                        {
+                            try
+                            {
+                                EnsureInitialVaultBackup(key);
+                            }
+                            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is InvalidDataException || ex is CryptographicException || ex is System.Security.SecurityException)
+                            {
+                                _vaultBackupWarning = "The vault was unlocked, but Lain could not complete encrypted backup verification or rotation. Existing generations were retained where possible. Run Verify vault integrity to review the active vault and retained backups.\n\n" + ex.Message;
+                            }
+                        }
+
+                        string backupWarning = TakeVaultBackupWarning();
+                        if (!string.IsNullOrEmpty(backupWarning))
+                            _vaultRecoveryMessage = string.IsNullOrEmpty(_vaultRecoveryMessage)
+                                ? backupWarning
+                                : _vaultRecoveryMessage + "\n\n" + backupWarning;
+                        return key;
+                    }
+                }
+                catch (Exception ex) when (ex is InvalidDataException || ex is CryptographicException || ex is IOException || ex is UnauthorizedAccessException || ex is System.Security.SecurityException)
+                {
+                    if (key != null) key.Dispose();
+                    key = null;
+                    accounts = null;
+                    if (firstFailure == null) firstFailure = ex;
+                    integrityFailure = true;
+                }
+
+                // A data/HMAC failure means the factor opened this generation, so test the next snapshot even
+                // when its key material is identical. A null key means the factor did not open it; stop repeating
+                // PBKDF2 when every remaining snapshot has the same unlock material.
+                if (integrityFailure) continue;
+                if (!HasDifferentUnlockMaterial(files, candidates, i + 1))
+                {
+                    accounts = null;
+                    return null;
+                }
+            }
+
+            accounts = null;
+            if (firstFailure != null) throw firstFailure;
+            return null;
         }
 
         // session: the unlocked vault key, needed in "password and key" mode where the password alone opens nothing.
@@ -150,7 +260,7 @@ namespace Lain
 
         internal static void SaveVault(VaultKey key, List<LainAccount> accounts)
         {
-            VaultFiles files = LoadFiles();
+            VaultFiles files = LoadVaultForSave(key);
             VaultHeader header = HeaderOf(files);
             if (header.FormatVersion != CurrentDataVersion || (files.Keys != null && header.Iterations < Iterations))
             {
@@ -240,7 +350,7 @@ namespace Lain
                 try
                 {
                     // one atomic write: data and key file change together
-                    WriteVault(data, keys);
+                    WriteVault(data, keys, false);
                 }
                 catch (Exception ex)
                 {
@@ -261,7 +371,19 @@ namespace Lain
                 if (!reopenedOk)
                 {
                     RestoreVaultFile(backup, hadVault);
+                    backup = null;
                     throw failed("the new vault could not be verified on disk");
+                }
+
+                try
+                {
+                    ResetVaultBackups(key);
+                }
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is InvalidDataException || ex is System.Security.SecurityException)
+                {
+                    RestoreVaultFile(backup, hadVault);
+                    backup = null;
+                    throw failed("the recovery history could not be updated: " + ex.Message);
                 }
 
                 if (backup != null) WipeFile(backup);
@@ -308,20 +430,50 @@ namespace Lain
             }
         }
 
-        // Puts the pre-change vault back (best effort; the backup is kept if anything goes wrong).
+        // Restores the pre-change vault. If restoration fails, keep the recovery copy and report its path.
         static void RestoreVaultFile(string backup, bool hadVault)
         {
+            byte[] original = null;
             try
             {
                 if (backup != null)
                 {
-                    byte[] original = File.ReadAllBytes(backup);
-                    if (!File.Exists(Required.LainVault) || !FixedTimeEquals(File.ReadAllBytes(Required.LainVault), original)) WriteAtomic(Required.LainVault, original);
+                    if (!File.Exists(backup)) throw new FileNotFoundException("The rekey recovery copy is missing.", backup);
+
+                    FileInfo info = new FileInfo(backup);
+                    if (info.Length <= 0 || info.Length > MaxVaultSize)
+                        throw new InvalidDataException("The rekey recovery copy has an invalid size.");
+
+                    original = File.ReadAllBytes(backup);
+                    if (!File.Exists(Required.LainVault) || !FileMatches(Required.LainVault, original))
+                        WriteAtomic(Required.LainVault, original);
+                    if (!FileMatches(Required.LainVault, original))
+                        throw new IOException("The restored vault does not match the recovery copy.");
                 }
-                else if (!hadVault && File.Exists(Required.LainVault)) File.Delete(Required.LainVault);
-                if (backup != null) WipeFile(backup);
+                else if (hadVault)
+                {
+                    throw new FileNotFoundException("The previous vault existed, but its rekey recovery copy is unavailable.");
+                }
+                else if (File.Exists(Required.LainVault))
+                {
+                    File.Delete(Required.LainVault);
+                    if (File.Exists(Required.LainVault))
+                        throw new IOException("The incomplete replacement vault could not be removed.");
+                }
             }
-            catch { }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is InvalidDataException || ex is System.Security.SecurityException)
+            {
+                string recovery = backup == null
+                    ? "No recovery copy is available."
+                    : "The encrypted recovery copy was retained at: " + backup;
+                throw new IOException("The previous vault could not be restored. " + recovery, ex);
+            }
+            finally
+            {
+                if (original != null) Array.Clear(original, 0, original.Length);
+            }
+
+            if (backup != null) WipeFile(backup);
         }
 
         #endregion
@@ -727,15 +879,7 @@ namespace Lain
                     return;
                 }
 
-                try
-                {
-                    File.Replace(tmp, path, null);
-                }
-                catch (PlatformNotSupportedException)
-                {
-                    File.Delete(path);
-                    File.Move(tmp, path);
-                }
+                File.Replace(tmp, path, null);
             }
             catch
             {
@@ -1047,10 +1191,10 @@ namespace Lain
         static List<string> FindBackups(string tag)
         {
             List<string> found = new List<string>();
-            if (!Directory.Exists(Required.DataFolder)) return found;
+            if (!Directory.Exists(Required.LainFolder)) return found;
             foreach (string file in new[] { Required.LainData, Required.LainSerial, Required.LainKeys, Required.LainSalt })
             {
-                foreach (string b in Directory.GetFiles(Required.DataFolder, Path.GetFileName(file) + tag + "*.bak"))
+                foreach (string b in Directory.GetFiles(Required.LainFolder, Path.GetFileName(file) + tag + "*.bak"))
                 {
                     if (b.EndsWith(".bak", StringComparison.OrdinalIgnoreCase)) found.Add(b);
                 }
@@ -1149,8 +1293,7 @@ namespace Lain
     }
 
     // Holds the derived vault keys, encrypted in memory with DPAPI except for the brief moment they are used.
-    internal sealed class VaultKey : IDisposable
-    {
+    internal sealed class VaultKey : IDisposable {
         internal const int MaterialSize = 64;
         const int KeySize = 32;
 
@@ -1262,8 +1405,7 @@ namespace Lain
         }
 
         // Not thread-safe: one instance per batch, on one thread.
-        internal sealed class Cipher : IDisposable
-        {
+        internal sealed class Cipher : IDisposable {
             readonly byte[] _enc, _mac;
             readonly Aes _legacyAes;
             readonly HMACSHA256 _hmac;

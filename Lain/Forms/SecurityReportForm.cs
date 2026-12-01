@@ -8,16 +8,13 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
-namespace Lain
-{
+namespace Lain {
     // Combined vault health check: weak, reused and old passwords, plus an optional online breach check.
     // Passwords are never displayed or copied; only account titles and descriptions of the problem.
-    public sealed partial class SecurityReportForm : Form
-    {
-        enum IssueKind { Breached, Reused, Weak, Old }
+    public sealed partial class SecurityReportForm : Form {
+        enum IssueKind { Breached, Reused, Weak, Old, MissingPassword, MissingUsername }
 
-        sealed class Issue
-        {
+        sealed class Issue {
             internal IssueKind Kind;
             internal string Account;
             internal LainAccount Ref;
@@ -28,22 +25,29 @@ namespace Lain
         const string BreachPrivacyNotice = "Breach check is optional. Only the first 5 characters of each password's SHA-1 hash are sent to " +
                                             "haveibeenpwned.com; your passwords never leave this computer.";
 
-        sealed class AnalysisResult
-        {
+        sealed class AnalysisResult {
             internal List<Issue> Issues;
+            internal int AccountCount;
             internal int CheckedCount;
         }
 
-        sealed class BreachCandidates
-        {
+        sealed class BreachCandidates {
             internal Dictionary<string, List<LainAccount>> AccountsByHash;
             internal List<string> Hashes;
         }
 
         readonly List<Issue> _issues = new List<Issue>();
+        readonly Dictionary<IssueKind, FluentLabel> _metricValues = new Dictionary<IssueKind, FluentLabel>();
+        readonly List<Font> _metricFonts = new List<Font>();
+        readonly FlowLayoutPanel _summaryPanel = new FlowLayoutPanel();
+        readonly ModernButton _filterButton = new ModernButton();
+        readonly ContextMenuStrip _filterMenu = new ContextMenuStrip();
+        ToolStripMenuItem _breachFilterItem;
+        IssueKind? _filterKind;
         CancellationTokenSource _analysisCancel;
         CancellationTokenSource _breachCancel;
         Font _issueFont;
+        int _accountCount;
         int _checkedCount;
         bool _breachChecked;
         bool _closeRequested;
@@ -57,10 +61,19 @@ namespace Lain
         {
             InitializeComponent();
             Options.ApplyTheme(this);
+            ConfigureReportLayout();
+            BuildSummaryMetrics();
+            BuildFilterMenu();
 
             grid.ApplyColors(null, null);
             _issueFont = Fluent.UiSemibold(grid.DefaultCellStyle.Font.SizeInPoints);
-            Disposed += (s, e) => { if (_issueFont != null) _issueFont.Dispose(); };
+            Disposed += (s, e) =>
+            {
+                if (_issueFont != null) _issueFont.Dispose();
+                foreach (Font font in _metricFonts) font.Dispose();
+                _metricFonts.Clear();
+                _filterMenu.Dispose();
+            };
             gridCard.BackColor = Fluent.Surface;
             grid.Controls.Add(lblEmpty);
             lblEmpty.ForeColor = Fluent.TextSecondary;
@@ -76,6 +89,7 @@ namespace Lain
             btnEdit.Click += (s, e) => EditSelected();
             btnCopy.Click += btnCopy_Click;
             btnBreach.Click += btnBreach_Click;
+            _filterButton.Click += (s, e) => _filterMenu.Show(_filterButton, new Point(0, _filterButton.Height + 4));
             FormClosing += SecurityReportForm_FormClosing;
             FormClosed += (s, e) => ClearSensitiveReportData();
             Shown += SecurityReportForm_Shown;
@@ -85,10 +99,130 @@ namespace Lain
             btnEdit.Enabled = false;
             btnCopy.Enabled = false;
             btnBreach.Enabled = false;
+            _filterButton.Enabled = false;
             lblEmpty.Text = "Analyzing passwords\u2026";
             lblEmpty.ForeColor = Fluent.TextSecondary;
             lblEmpty.Visible = true;
             lblStatus.Text = "Checking password strength, reuse and age\u2026";
+        }
+
+        private void ConfigureReportLayout()
+        {
+            ClientSize = new Size(980, 700);
+            MinimumSize = new Size(760, 560);
+            lblSubtitle.Size = new Size(920, 22);
+            _summaryPanel.Location = new Point(30, 94);
+            _summaryPanel.Size = new Size(920, 68);
+            _summaryPanel.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            _summaryPanel.FlowDirection = FlowDirection.LeftToRight;
+            _summaryPanel.WrapContents = false;
+            _summaryPanel.AutoScroll = true;
+            _summaryPanel.Margin = Padding.Empty;
+            _summaryPanel.Padding = Padding.Empty;
+            _summaryPanel.BackColor = Fluent.Background;
+
+            _filterButton.Location = new Point(30, 172);
+            _filterButton.Size = new Size(190, 34);
+            _filterButton.Text = "All findings";
+            _filterButton.Glyph = Fluent.Glyphs.Filter;
+            _filterButton.Variant = ButtonVariant.Secondary;
+            _filterButton.AccessibleName = "Filter security findings";
+            Controls.Add(_summaryPanel);
+            Controls.Add(_filterButton);
+            _summaryPanel.BringToFront();
+            _filterButton.BringToFront();
+
+            gridCard.Location = new Point(30, 216);
+            gridCard.Size = new Size(920, 358);
+            gridCard.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
+            lblStatus.Location = new Point(30, 582);
+            lblStatus.Size = new Size(920, 42);
+            lblStatus.Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
+            lblStatus.AutoEllipsis = true;
+        }
+
+        private void BuildSummaryMetrics()
+        {
+            AddMetric(IssueKind.MissingPassword, "Missing password");
+            AddMetric(IssueKind.MissingUsername, "Missing username");
+            AddMetric(IssueKind.Weak, "Weak");
+            AddMetric(IssueKind.Reused, "Reused");
+            AddMetric(IssueKind.Old, "Old");
+            AddMetric(IssueKind.Breached, "Breached");
+            _summaryPanel.BringToFront();
+        }
+
+        private void AddMetric(IssueKind kind, string caption)
+        {
+            Card card = new Card
+            {
+                Size = new Size(142, 64),
+                Margin = new Padding(0, 0, 10, 0),
+                Padding = new Padding(10, 5, 8, 4),
+                BackColor = Fluent.Surface,
+                BorderColor = Fluent.Border
+            };
+            FluentLabel value = new FluentLabel
+            {
+                AutoSize = true,
+                Font = Fluent.Display(16F),
+                ForeColor = KindColor(kind),
+                Location = new Point(10, 5),
+                Text = "0",
+                AccessibleName = caption + " findings"
+            };
+            FluentLabel title = new FluentLabel
+            {
+                AutoSize = true,
+                Font = Fluent.Ui(8.5F),
+                ForeColor = Fluent.TextSecondary,
+                Location = new Point(10, 35),
+                Text = caption,
+                AccessibleName = caption
+            };
+            _metricFonts.Add(value.Font);
+            _metricFonts.Add(title.Font);
+            card.Controls.Add(value);
+            card.Controls.Add(title);
+            _summaryPanel.Controls.Add(card);
+            _metricValues.Add(kind, value);
+        }
+
+        private void UpdateSummaryMetrics()
+        {
+            foreach (KeyValuePair<IssueKind, FluentLabel> metric in _metricValues)
+            {
+                metric.Value.Text = metric.Key == IssueKind.Breached && !_breachChecked
+                    ? "—"
+                    : Count(metric.Key).ToString();
+            }
+        }
+
+        private void BuildFilterMenu()
+        {
+            AddFilterItem("All findings", null);
+            _filterMenu.Items.Add(new ToolStripSeparator());
+            AddFilterItem("Missing password", IssueKind.MissingPassword);
+            AddFilterItem("Missing username", IssueKind.MissingUsername);
+            AddFilterItem("Weak", IssueKind.Weak);
+            AddFilterItem("Reused", IssueKind.Reused);
+            AddFilterItem("Old", IssueKind.Old);
+            _breachFilterItem = AddFilterItem("Breached", IssueKind.Breached);
+            _breachFilterItem.Enabled = false;
+            Fluent.StyleMenu(_filterMenu);
+        }
+
+        private ToolStripMenuItem AddFilterItem(string text, IssueKind? kind)
+        {
+            ToolStripMenuItem item = new ToolStripMenuItem(text);
+            item.Click += (s, e) =>
+            {
+                _filterKind = kind;
+                _filterButton.Text = kind.HasValue ? text : "All findings";
+                Render(null);
+            };
+            _filterMenu.Items.Add(item);
+            return item;
         }
 
         private async void SecurityReportForm_Shown(object sender, EventArgs e)
@@ -104,13 +238,16 @@ namespace Lain
                 if (IsDisposed || _closeRequested) return;
 
                 _issues.AddRange(result.Issues);
+                _accountCount = result.AccountCount;
                 _checkedCount = result.CheckedCount;
+                UpdateSummaryMetrics();
                 lblStatus.ForeColor = Fluent.TextSecondary;
                 lblStatus.Text = BreachPrivacyNotice;
                 Render(null);
                 grid.Enabled = true;
                 btnCopy.Enabled = true;
                 btnBreach.Enabled = true;
+                _filterButton.Enabled = true;
             }
             catch (OperationCanceledException)
             {
@@ -132,6 +269,7 @@ namespace Lain
                     btnEdit.Enabled = false;
                     btnCopy.Enabled = false;
                     btnBreach.Enabled = false;
+                    _filterButton.Enabled = false;
                 }
             }
             finally
@@ -146,7 +284,7 @@ namespace Lain
         {
             DateTime now = DateTime.UtcNow;
             Dictionary<string, List<LainAccount>> byPasswordFingerprint = new Dictionary<string, List<LainAccount>>(StringComparer.Ordinal);
-            AnalysisResult result = new AnalysisResult { Issues = new List<Issue>(), CheckedCount = 0 };
+            AnalysisResult result = new AnalysisResult { Issues = new List<Issue>(), AccountCount = accounts.Length, CheckedCount = 0 };
             byte[] comparisonKey = new byte[32];
 
             try
@@ -162,7 +300,31 @@ namespace Lain
                         string title = c.Decrypt(account.Name());
                         string email = c.Decrypt(account.Email());
                         string password = c.Decrypt(account.Password());
-                        if (password.Length == 0) continue;
+                        bool hasPassword = !string.IsNullOrEmpty(password);
+
+                        if (!hasPassword)
+                        {
+                            result.Issues.Add(new Issue
+                            {
+                                Kind = IssueKind.MissingPassword,
+                                Account = title,
+                                Ref = account,
+                                Details = "No password is saved for this account"
+                            });
+                        }
+
+                        if (string.IsNullOrWhiteSpace(email))
+                        {
+                            result.Issues.Add(new Issue
+                            {
+                                Kind = IssueKind.MissingUsername,
+                                Account = title,
+                                Ref = account,
+                                Details = "No username or email is saved for this account"
+                            });
+                        }
+
+                        if (!hasPassword) continue;
                         result.CheckedCount++;
 
                         StrengthResult strength = PasswordStrength.Evaluate(password, title, email);
@@ -198,7 +360,9 @@ namespace Lain
                         same.Add(account);
 
                         AccountMeta meta = AccountMeta.Read(c, account);
-                        DateTime? changed = meta.PasswordChanged ?? meta.Created;
+                        // Account creation is not evidence that the password was changed then.
+                        // Unknown password-change dates are deliberately not classified as old.
+                        DateTime? changed = meta.PasswordChanged;
                         if (changed.HasValue && (now - changed.Value).TotalDays >= OldAfterDays)
                         {
                             result.Issues.Add(new Issue { Kind = IssueKind.Old, Account = title, Ref = account, Details = "Not changed for " + Age(now - changed.Value) });
@@ -248,6 +412,7 @@ namespace Lain
             lblEmpty.Text = string.Empty;
             lblStatus.Text = string.Empty;
             lblSubtitle.Text = string.Empty;
+            foreach (FluentLabel value in _metricValues.Values) value.Text = string.Empty;
         }
 
         private void SecurityReportForm_FormClosing(object sender, FormClosingEventArgs e)
@@ -289,7 +454,9 @@ namespace Lain
                 case IssueKind.Breached: return "Breached";
                 case IssueKind.Reused: return "Reused";
                 case IssueKind.Weak: return "Weak";
-                default: return "Old";
+                case IssueKind.Old: return "Old";
+                case IssueKind.MissingPassword: return "Missing password";
+                default: return "Missing username";
             }
         }
 
@@ -300,6 +467,8 @@ namespace Lain
                 case IssueKind.Breached: return Fluent.Danger;
                 case IssueKind.Reused: return Fluent.Caution;
                 case IssueKind.Weak: return Fluent.Warning;
+                case IssueKind.MissingPassword: return Fluent.Danger;
+                case IssueKind.MissingUsername: return Fluent.Warning;
                 default: return Fluent.TextSecondary;
             }
         }
@@ -334,7 +503,11 @@ namespace Lain
             try
             {
                 grid.Rows.Clear();
-                foreach (Issue issue in _issues.OrderBy(i => i.Kind).ThenBy(i => i.Account, StringComparer.CurrentCultureIgnoreCase))
+                IEnumerable<Issue> visibleIssues = _issues;
+                if (_filterKind.HasValue)
+                    visibleIssues = visibleIssues.Where(issue => issue.Kind == _filterKind.Value);
+
+                foreach (Issue issue in visibleIssues.OrderBy(i => i.Kind).ThenBy(i => i.Account, StringComparer.CurrentCultureIgnoreCase))
                 {
                     int index = grid.Rows.Add(KindText(issue.Kind), issue.Account, issue.Details);
                     DataGridViewRow row = grid.Rows[index];
@@ -362,20 +535,31 @@ namespace Lain
             }
             btnEdit.Enabled = grid.SelectedRows.Count > 0;
 
-            List<string> parts = new List<string>();
-            if (_breachChecked) parts.Add(Count(IssueKind.Breached) + " breached");
-            parts.Add(Count(IssueKind.Reused) + " reused");
-            parts.Add(Count(IssueKind.Weak) + " weak");
-            parts.Add(Count(IssueKind.Old) + " old");
-            lblSubtitle.Text = string.Format("{0} password{1} checked  \u00B7  {2}", _checkedCount, _checkedCount == 1 ? "" : "s",
-                string.Join("  \u00B7  ", parts));
+            UpdateSummaryMetrics();
+            lblSubtitle.Text = string.Format("{0} account{1} reviewed  \u00B7  {2} password{3} checked  \u00B7  {4} finding{5}",
+                _accountCount, _accountCount == 1 ? "" : "s", _checkedCount, _checkedCount == 1 ? "" : "s",
+                _issues.Count, _issues.Count == 1 ? "" : "s");
 
             lblEmpty.Visible = grid.Rows.Count == 0;
-            lblEmpty.Text = _checkedCount == 0
-                ? "There are no passwords to check yet."
-                : "\u2713  No problems found. Your passwords look healthy.";
-            lblEmpty.ForeColor = _checkedCount == 0 ? Fluent.TextSecondary : Fluent.Success;
-            shieldIcon.GlyphColor = grid.Rows.Count == 0 ? Fluent.Success : (Count(IssueKind.Breached) > 0 ? Fluent.Danger : Fluent.Accent);
+            if (_filterKind.HasValue)
+            {
+                lblEmpty.Text = "No " + KindText(_filterKind.Value).ToLowerInvariant() + " findings.";
+                lblEmpty.ForeColor = Fluent.TextSecondary;
+            }
+            else if (_issues.Count == 0)
+            {
+                lblEmpty.Text = _checkedCount == 0
+                    ? (_accountCount == 0 ? "Add an account to begin your local password review." : "There are no saved passwords to analyze yet.")
+                    : "\u2713  No problems found. Your passwords look healthy.";
+                lblEmpty.ForeColor = _checkedCount == 0 ? Fluent.TextSecondary : Fluent.Success;
+            }
+            else
+            {
+                lblEmpty.Text = "No findings match the current view.";
+                lblEmpty.ForeColor = Fluent.TextSecondary;
+            }
+            shieldIcon.GlyphColor = Count(IssueKind.Breached) > 0 ? Fluent.Danger
+                : (grid.Rows.Count == 0 && _issues.Count == 0 ? Fluent.Success : Fluent.Accent);
             shieldIcon.Invalidate();
             CenterEmptyLabel();
         }
@@ -434,9 +618,16 @@ namespace Lain
 
             try
             {
-                Clipboard.SetText(sb.ToString());
-                btnCopy.Text = "Copied";
-                btnCopy.Glyph = Fluent.Glyphs.Checkmark;
+                if (SecureClipboard.CopySecret(sb.ToString()))
+                {
+                    btnCopy.Text = "Copied";
+                    btnCopy.Glyph = Fluent.Glyphs.Checkmark;
+                }
+                else
+                {
+                    btnCopy.Text = "Copy failed";
+                    btnCopy.Glyph = Fluent.Glyphs.Warning;
+                }
             }
             catch { }
         }
@@ -510,7 +701,12 @@ namespace Lain
                 if (IsDisposed || _closeRequested) return;
                 if (candidates.Hashes.Count == 0)
                 {
-                    lblStatus.Text = BreachPrivacyNotice;
+                    _breachChecked = true;
+                    _breachFilterItem.Enabled = true;
+                    UpdateSummaryMetrics();
+                    Render(null);
+                    lblStatus.Text = "No saved passwords were available for the optional breach check.";
+                    lblStatus.ForeColor = Fluent.TextSecondary;
                     return;
                 }
 
@@ -537,6 +733,7 @@ namespace Lain
                     }
                 }
                 _breachChecked = true;
+                _breachFilterItem.Enabled = true;
                 Render(null);
 
                 lblStatus.ForeColor = breached > 0 ? Fluent.Danger : Fluent.Success;

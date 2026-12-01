@@ -1,16 +1,14 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing;
 using System.Media;
 using System.Windows.Forms;
 
-namespace Lain
-{
+namespace Lain {
     // Fluent replacement for MessageBox: same results, dark themed, sized to its message.
     [DesignerCategory("Code")]
-    public sealed class FluentMessageBox : Form
-    {
+    public sealed class FluentMessageBox : Form {
         const int Margin96 = 28;
         const int MinTextWidth = 340;
         const int MaxTextWidth = 500;
@@ -41,6 +39,8 @@ namespace Lain
             ShowIcon = false;
             KeyPreview = true;
             Text = "Lain";
+            AccessibleName = _title;
+            AccessibleDescription = "Lain message dialog.";
 
             float factor = CurrentAutoScaleDimensions.Width / 96F;
             if (factor <= 0) factor = 1F;
@@ -50,7 +50,7 @@ namespace Lain
             int x = Margin96;
             int y = 22;
             string glyph = IconGlyph(icon);
-            Font titleFont = Fluent.Display(14F);
+            Font titleFont = Fluent.Display(16F);
             int titleHeight = logical(Fluent.MeasureText(_title, titleFont).Height);
             int headerHeight = Math.Max(32, titleHeight);
             if (glyph != null)
@@ -123,6 +123,8 @@ namespace Lain
                 Font = titleFont,
                 UseMnemonic = false,
                 Text = _title,
+                AccessibleName = _title,
+                AccessibleRole = AccessibleRole.StaticText,
                 TextAlign = ContentAlignment.MiddleLeft,
                 Location = new Point(x, y),
                 Size = new Size(Margin96 + textWidth - x, headerHeight)
@@ -138,6 +140,10 @@ namespace Lain
                 UseMnemonic = false,
                 ForeColor = Fluent.TextSecondary,
                 Text = _text,
+                AccessibleName = "Message",
+                AccessibleDescription = _text,
+                AccessibleRole = AccessibleRole.StaticText,
+                TabStop = false,
                 Location = new Point(Margin96, y),
                 Size = new Size(textWidth, messageHeight)
             };
@@ -224,7 +230,7 @@ namespace Lain
         {
             if (keyData == (Keys.Control | Keys.C))
             {
-                try { Clipboard.SetText(_title + Environment.NewLine + Environment.NewLine + _text); } catch { }
+                try { SecureClipboard.CopySecret(_title + Environment.NewLine + Environment.NewLine + _text); } catch { }
                 return true;
             }
             return base.ProcessCmdKey(ref msg, keyData);

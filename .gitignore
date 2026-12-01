@@ -259,3 +259,5 @@ paket-files/
 # Python Tools for Visual Studio (PTVS)
 __pycache__/
 *.pyc
+# Private key used to sign Lain update manifests. Never commit it.
+lain-update-signing-private.xml

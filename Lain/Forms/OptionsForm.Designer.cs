@@ -61,6 +61,7 @@
             this.chkAlwaysPass = new Lain.MoonCheck();
             this.chkAutoStart = new Lain.MoonCheck();
             this.chkAutoLock = new Lain.MoonCheck();
+            this.chkLockMinimized = new Lain.MoonCheck();
             this.timerBox = new Lain.InputBox();
             this.txtTimer = new Lain.FluentTextBox();
             this.lblMins = new Lain.FluentLabel();
@@ -73,6 +74,7 @@
             this.txtMinLength = new Lain.FluentTextBox();
             this.lblMinLength = new Lain.FluentLabel();
             this.chkMinPerType = new Lain.MoonCheck();
+            this.chkExcludeAmbiguous = new Lain.MoonCheck();
             this.minPerTypeBox = new Lain.InputBox();
             this.txtMinPerType = new Lain.FluentTextBox();
             this.lblMinPerType = new Lain.FluentLabel();
@@ -107,14 +109,14 @@
             this.btnSecurityKeys = new Lain.ModernButton();
             this.lblTitle.AutoSize = true;
             this.lblTitle.Font = Fluent.Display(16F);
-            this.lblTitle.Location = new System.Drawing.Point(26, 18);
+            this.lblTitle.Location = new System.Drawing.Point(30, 20);
             this.lblTitle.Name = "lblTitle";
             this.lblTitle.Text = "Settings";
             //
             // lblAppearance
             //
             this.lblAppearance.Font = Fluent.UiSemibold(9F);
-            this.lblAppearance.Location = new System.Drawing.Point(468, 18);
+            this.lblAppearance.Location = new System.Drawing.Point(468, 20);
             this.lblAppearance.Name = "lblAppearance";
             this.lblAppearance.Size = new System.Drawing.Size(94, 30);
             this.lblAppearance.Text = "Appearance";
@@ -122,31 +124,34 @@
             //
             // rSystem
             //
-            this.rSystem.Location = new System.Drawing.Point(562, 16);
+            this.rSystem.Location = new System.Drawing.Point(562, 18);
             this.rSystem.Name = "rSystem";
             this.rSystem.Size = new System.Drawing.Size(90, 34);
             this.rSystem.Style = Lain.RadioStyle.Segment;
             this.rSystem.TabIndex = 8;
+            this.rSystem.Glyph = Fluent.Glyphs.Display;
             this.rSystem.Text = "System";
             this.rSystem.CheckedChanged += new System.EventHandler(this.appearance_CheckedChanged);
             //
             // rLight
             //
-            this.rLight.Location = new System.Drawing.Point(654, 16);
+            this.rLight.Location = new System.Drawing.Point(654, 18);
             this.rLight.Name = "rLight";
             this.rLight.Size = new System.Drawing.Size(82, 34);
             this.rLight.Style = Lain.RadioStyle.Segment;
             this.rLight.TabIndex = 9;
+            this.rLight.Glyph = Fluent.Glyphs.Sun;
             this.rLight.Text = "Light";
             this.rLight.CheckedChanged += new System.EventHandler(this.appearance_CheckedChanged);
             //
             // rDark
             //
-            this.rDark.Location = new System.Drawing.Point(738, 16);
+            this.rDark.Location = new System.Drawing.Point(738, 18);
             this.rDark.Name = "rDark";
             this.rDark.Size = new System.Drawing.Size(82, 34);
             this.rDark.Style = Lain.RadioStyle.Segment;
             this.rDark.TabIndex = 10;
+            this.rDark.Glyph = Fluent.Glyphs.Moon;
             this.rDark.Text = "Dark";
             this.rDark.CheckedChanged += new System.EventHandler(this.appearance_CheckedChanged);
             // 
@@ -154,7 +159,7 @@
             // 
             this.label27.AutoSize = true;
             this.label27.Font = Fluent.UiSemibold(10F);
-            this.label27.Location = new System.Drawing.Point(29, 66);
+            this.label27.Location = new System.Drawing.Point(29, 68);
             this.label27.Name = "label27";
             this.label27.Text = "Accent color";
             // 
@@ -166,7 +171,7 @@
             this.themeCard.Controls.Add(this.rJade);
             this.themeCard.Controls.Add(this.rAmber);
             this.themeCard.Controls.Add(this.rSilver);
-            this.themeCard.Location = new System.Drawing.Point(30, 88);
+            this.themeCard.Location = new System.Drawing.Point(30, 90);
             this.themeCard.Name = "themeCard";
             this.themeCard.Size = new System.Drawing.Size(400, 96);
             this.themeCard.TabIndex = 0;
@@ -241,7 +246,7 @@
             // 
             this.label2.AutoSize = true;
             this.label2.Font = Fluent.UiSemibold(10F);
-            this.label2.Location = new System.Drawing.Point(29, 200);
+            this.label2.Location = new System.Drawing.Point(29, 202);
             this.label2.Name = "label2";
             this.label2.Text = "Text size";
             // 
@@ -250,7 +255,7 @@
             this.sizePanel.Controls.Add(this.rSmall);
             this.sizePanel.Controls.Add(this.rNormal);
             this.sizePanel.Controls.Add(this.rLarge);
-            this.sizePanel.Location = new System.Drawing.Point(30, 222);
+            this.sizePanel.Location = new System.Drawing.Point(30, 224);
             this.sizePanel.Name = "sizePanel";
             this.sizePanel.Size = new System.Drawing.Size(400, 42);
             this.sizePanel.TabIndex = 1;
@@ -289,7 +294,7 @@
             // 
             this.lblSpacing.AutoSize = true;
             this.lblSpacing.Font = Fluent.UiSemibold(10F);
-            this.lblSpacing.Location = new System.Drawing.Point(29, 280);
+            this.lblSpacing.Location = new System.Drawing.Point(29, 282);
             this.lblSpacing.Name = "lblSpacing";
             this.lblSpacing.Text = "Row spacing";
             // 
@@ -297,7 +302,7 @@
             // 
             this.spacingPanel.Controls.Add(this.rComfortable);
             this.spacingPanel.Controls.Add(this.rCompact);
-            this.spacingPanel.Location = new System.Drawing.Point(30, 302);
+            this.spacingPanel.Location = new System.Drawing.Point(30, 304);
             this.spacingPanel.Name = "spacingPanel";
             this.spacingPanel.Size = new System.Drawing.Size(400, 42);
             this.spacingPanel.TabIndex = 2;
@@ -326,15 +331,15 @@
             // 
             this.lblBehavior.AutoSize = true;
             this.lblBehavior.Font = Fluent.UiSemibold(10F);
-            this.lblBehavior.Location = new System.Drawing.Point(29, 360);
+            this.lblBehavior.Location = new System.Drawing.Point(29, 362);
             this.lblBehavior.Name = "lblBehavior";
-            this.lblBehavior.Text = "Behavior";
+            this.lblBehavior.Text = "Account list";
             // 
             // lblSecurity
             // 
             this.lblSecurity.AutoSize = true;
             this.lblSecurity.Font = Fluent.UiSemibold(10F);
-            this.lblSecurity.Location = new System.Drawing.Point(459, 66);
+            this.lblSecurity.Location = new System.Drawing.Point(459, 68);
             this.lblSecurity.Name = "lblSecurity";
             this.lblSecurity.Text = "Privacy & security";
             this.lblSecurity.UseMnemonic = false;
@@ -344,30 +349,31 @@
             this.securityCard.Controls.Add(this.chkHidePass);
             this.securityCard.Controls.Add(this.chkAlwaysPass);
             this.securityCard.Controls.Add(this.chkAutoLock);
+            this.securityCard.Controls.Add(this.chkLockMinimized);
             this.securityCard.Controls.Add(this.timerBox);
             this.securityCard.Controls.Add(this.lblMins);
             this.securityCard.Controls.Add(this.chkClearClip);
             this.securityCard.Controls.Add(this.clipBox);
             this.securityCard.Controls.Add(this.lblSecs);
-            this.securityCard.Location = new System.Drawing.Point(460, 88);
+            this.securityCard.Location = new System.Drawing.Point(460, 90);
             this.securityCard.Name = "securityCard";
-            this.securityCard.Size = new System.Drawing.Size(400, 176);
+            this.securityCard.Size = new System.Drawing.Size(400, 216);
             this.securityCard.TabIndex = 3;
             // 
             // lblStartup
             // 
             this.lblStartup.AutoSize = true;
             this.lblStartup.Font = Fluent.UiSemibold(10F);
-            this.lblStartup.Location = new System.Drawing.Point(459, 280);
+            this.lblStartup.Location = new System.Drawing.Point(459, 362);
             this.lblStartup.Name = "lblStartup";
             this.lblStartup.Text = "Startup";
             // 
             // startupCard
             // 
             this.startupCard.Controls.Add(this.chkAutoStart);
-            this.startupCard.Location = new System.Drawing.Point(460, 302);
+            this.startupCard.Location = new System.Drawing.Point(460, 384);
             this.startupCard.Name = "startupCard";
-            this.startupCard.Size = new System.Drawing.Size(400, 42);
+            this.startupCard.Size = new System.Drawing.Size(400, 56);
             this.startupCard.TabIndex = 4;
             // 
             // behaviorCard
@@ -375,16 +381,16 @@
             this.behaviorCard.Controls.Add(this.chkAutoSizeColumns);
             this.behaviorCard.Controls.Add(this.chkShowCreated);
             this.behaviorCard.Controls.Add(this.chkShowModified);
-            this.behaviorCard.Location = new System.Drawing.Point(30, 382);
+            this.behaviorCard.Location = new System.Drawing.Point(30, 384);
             this.behaviorCard.Name = "behaviorCard";
-            this.behaviorCard.Size = new System.Drawing.Size(830, 56);
+            this.behaviorCard.Size = new System.Drawing.Size(400, 104);
             this.behaviorCard.TabIndex = 5;
             // 
             // lblGenerator
             // 
             this.lblGenerator.AutoSize = true;
             this.lblGenerator.Font = Fluent.UiSemibold(10F);
-            this.lblGenerator.Location = new System.Drawing.Point(29, 454);
+            this.lblGenerator.Location = new System.Drawing.Point(29, 500);
             this.lblGenerator.Name = "lblGenerator";
             this.lblGenerator.Text = "Password generator";
             // 
@@ -398,8 +404,9 @@
             this.generatorCard.Controls.Add(this.lblMinPerType);
             this.generatorCard.Controls.Add(this.lblSymbols);
             this.generatorCard.Controls.Add(this.symbolsBox);
+            this.generatorCard.Controls.Add(this.chkExcludeAmbiguous);
             this.generatorCard.Controls.Add(this.btnSymbolPresets);
-            this.generatorCard.Location = new System.Drawing.Point(30, 476);
+            this.generatorCard.Location = new System.Drawing.Point(30, 522);
             this.generatorCard.Name = "generatorCard";
             this.generatorCard.Size = new System.Drawing.Size(830, 96);
             this.generatorCard.TabIndex = 6;
@@ -417,25 +424,35 @@
             this.symbolsBox.Controls.Add(this.txtSymbols);
             this.symbolsBox.Location = new System.Drawing.Point(170, 53);
             this.symbolsBox.Name = "symbolsBox";
-            this.symbolsBox.Size = new System.Drawing.Size(492, 30);
+            this.symbolsBox.Size = new System.Drawing.Size(292, 30);
             this.symbolsBox.TabIndex = 6;
             // 
             // txtSymbols
             // 
             this.txtSymbols.MaxLength = 64;
             this.txtSymbols.Name = "txtSymbols";
-            this.txtSymbols.Size = new System.Drawing.Size(472, 18);
+            this.txtSymbols.Size = new System.Drawing.Size(272, 18);
             this.txtSymbols.TabIndex = 0;
             this.txtSymbols.TextChanged += new System.EventHandler(this.txtSymbols_TextChanged);
             this.txtSymbols.Leave += new System.EventHandler(this.txtSymbols_Leave);
-            // 
+            //
+            // chkExcludeAmbiguous
+            //
+            this.chkExcludeAmbiguous.Location = new System.Drawing.Point(470, 50);
+            this.chkExcludeAmbiguous.Name = "chkExcludeAmbiguous";
+            this.chkExcludeAmbiguous.Size = new System.Drawing.Size(196, 36);
+            this.chkExcludeAmbiguous.Style = Lain.CheckStyle.Checkbox;
+            this.chkExcludeAmbiguous.TabIndex = 7;
+            this.chkExcludeAmbiguous.Text = "Exclude ambiguous";
+            this.chkExcludeAmbiguous.CheckedChanged += new System.EventHandler(this.chkExcludeAmbiguous_CheckedChanged);
+            //
             // btnSymbolPresets
-            // 
+            //
             this.btnSymbolPresets.Glyph = "\uE70D";
             this.btnSymbolPresets.Location = new System.Drawing.Point(674, 50);
             this.btnSymbolPresets.Name = "btnSymbolPresets";
             this.btnSymbolPresets.Size = new System.Drawing.Size(140, 36);
-            this.btnSymbolPresets.TabIndex = 7;
+            this.btnSymbolPresets.TabIndex = 8;
             this.btnSymbolPresets.Text = "Presets";
             this.btnSymbolPresets.Click += new System.EventHandler(this.btnSymbolPresets_Click);
             // 
@@ -469,6 +486,16 @@
             this.chkAutoLock.Text = "Lock automatically after";
             this.chkAutoLock.CheckedChanged += new System.EventHandler(this.checkBox2_CheckedChanged);
             // 
+            // chkLockMinimized
+            //
+            this.chkLockMinimized.Location = new System.Drawing.Point(16, 170);
+            this.chkLockMinimized.Name = "chkLockMinimized";
+            this.chkLockMinimized.Size = new System.Drawing.Size(370, 36);
+            this.chkLockMinimized.Style = Lain.CheckStyle.Switch;
+            this.chkLockMinimized.TabIndex = 6;
+            this.chkLockMinimized.Text = "Lock when Lain is minimized";
+            this.chkLockMinimized.CheckedChanged += new System.EventHandler(this.chkLockMinimized_CheckedChanged);
+            //
             // timerBox
             // 
             this.timerBox.Controls.Add(this.txtTimer);
@@ -613,9 +640,9 @@
             // 
             // chkAutoStart
             // 
-            this.chkAutoStart.Location = new System.Drawing.Point(16, 3);
+            this.chkAutoStart.Location = new System.Drawing.Point(16, 10);
             this.chkAutoStart.Name = "chkAutoStart";
-            this.chkAutoStart.Size = new System.Drawing.Size(370, 36);
+            this.chkAutoStart.Size = new System.Drawing.Size(368, 36);
             this.chkAutoStart.Style = Lain.CheckStyle.Switch;
             this.chkAutoStart.TabIndex = 0;
             this.chkAutoStart.Text = "Start Lain with Windows";
@@ -623,9 +650,9 @@
             // 
             // chkAutoSizeColumns
             // 
-            this.chkAutoSizeColumns.Location = new System.Drawing.Point(16, 10);
+            this.chkAutoSizeColumns.Location = new System.Drawing.Point(16, 8);
             this.chkAutoSizeColumns.Name = "chkAutoSizeColumns";
-            this.chkAutoSizeColumns.Size = new System.Drawing.Size(260, 36);
+            this.chkAutoSizeColumns.Size = new System.Drawing.Size(368, 36);
             this.chkAutoSizeColumns.Style = Lain.CheckStyle.Switch;
             this.chkAutoSizeColumns.TabIndex = 0;
             this.chkAutoSizeColumns.Text = "Fit columns to their content";
@@ -633,22 +660,22 @@
             // 
             // chkShowCreated
             // 
-            this.chkShowCreated.Location = new System.Drawing.Point(288, 10);
+            this.chkShowCreated.Location = new System.Drawing.Point(16, 56);
             this.chkShowCreated.Name = "chkShowCreated";
-            this.chkShowCreated.Size = new System.Drawing.Size(260, 36);
+            this.chkShowCreated.Size = new System.Drawing.Size(180, 36);
             this.chkShowCreated.Style = Lain.CheckStyle.Switch;
             this.chkShowCreated.TabIndex = 1;
-            this.chkShowCreated.Text = "Show the created date";
+            this.chkShowCreated.Text = "Created date";
             this.chkShowCreated.CheckedChanged += new System.EventHandler(this.chkShowDates_CheckedChanged);
             // 
             // chkShowModified
             // 
-            this.chkShowModified.Location = new System.Drawing.Point(560, 10);
+            this.chkShowModified.Location = new System.Drawing.Point(206, 56);
             this.chkShowModified.Name = "chkShowModified";
-            this.chkShowModified.Size = new System.Drawing.Size(256, 36);
+            this.chkShowModified.Size = new System.Drawing.Size(180, 36);
             this.chkShowModified.Style = Lain.CheckStyle.Switch;
             this.chkShowModified.TabIndex = 2;
-            this.chkShowModified.Text = "Show the modified date";
+            this.chkShowModified.Text = "Modified date";
             this.chkShowModified.CheckedChanged += new System.EventHandler(this.chkShowDates_CheckedChanged);
             // 
             // footer
@@ -657,7 +684,7 @@
             this.footer.Controls.Add(this.btnChangePassword);
             this.footer.Controls.Add(this.btnSecurityKeys);
             this.footer.Dock = System.Windows.Forms.DockStyle.Bottom;
-            this.footer.Location = new System.Drawing.Point(0, 592);
+            this.footer.Location = new System.Drawing.Point(0, 632);
             this.footer.Name = "footer";
             this.footer.Size = new System.Drawing.Size(890, 66);
             this.footer.TabIndex = 7;
@@ -702,7 +729,7 @@
             this.AutoScaleDimensions = new System.Drawing.SizeF(96F, 96F);
             this.AutoScaleMode = System.Windows.Forms.AutoScaleMode.Dpi;
             this.CancelButton = this.btnOk;
-            this.ClientSize = new System.Drawing.Size(890, 658);
+            this.ClientSize = new System.Drawing.Size(890, 698);
             this.Controls.Add(this.lblTitle);
             this.Controls.Add(this.lblAppearance);
             this.Controls.Add(this.rSystem);
@@ -794,12 +821,14 @@
         private MoonCheck chkAlwaysPass;
         private MoonCheck chkAutoStart;
         private MoonCheck chkAutoLock;
+        private MoonCheck chkLockMinimized;
         private Lain.InputBox timerBox;
         private MoonCheck chkMinLength;
         private Lain.InputBox minLengthBox;
         private Lain.FluentTextBox txtMinLength;
         private Lain.FluentLabel lblMinLength;
         private MoonCheck chkMinPerType;
+        private MoonCheck chkExcludeAmbiguous;
         private Lain.InputBox minPerTypeBox;
         private Lain.FluentTextBox txtMinPerType;
         private Lain.FluentLabel lblMinPerType;

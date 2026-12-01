@@ -1,14 +1,11 @@
-﻿using System;
 using System.ComponentModel;
 using System.Drawing;
 using System.Windows.Forms;
 
-namespace Lain
-{
+namespace Lain {
     // Small Fluent dialogs: a single-line text prompt and the one-time recovery code display.
     [DesignerCategory("Code")]
-    public sealed class FluentPrompt : Form
-    {
+    public sealed class FluentPrompt : Form {
         const int Width96 = 444;
         const int FooterHeight = 68;
 
@@ -29,16 +26,20 @@ namespace Lain
             ShowInTaskbar = false;
             StartPosition = FormStartPosition.CenterParent;
             Text = "Lain";
+            AccessibleName = title;
+            AccessibleDescription = "Lain prompt dialog.";
 
             Controls.Add(new IconLabel { Glyph = glyph, IconSize = 18F, GlyphColor = glyphColor, Location = new Point(24, 18), Size = new Size(36, 36) });
-            Controls.Add(new FluentLabel { AutoSize = true, Font = Fluent.Display(16F), UseMnemonic = false, Text = title, Location = new Point(62, 20) });
-            Controls.Add(new FluentLabel { ForeColor = Fluent.TextSecondary, UseMnemonic = false, Text = message, Location = new Point(30, 64), Size = new Size(384, 42) });
+            Controls.Add(new FluentLabel { AutoSize = true, Font = Fluent.Display(16F), UseMnemonic = false, AccessibleName = title, AccessibleRole = AccessibleRole.StaticText, Text = title, Location = new Point(62, 20) });
+            Controls.Add(new FluentLabel { ForeColor = Fluent.TextSecondary, UseMnemonic = false, AccessibleName = "Message", AccessibleDescription = message, AccessibleRole = AccessibleRole.StaticText, Text = message, Location = new Point(30, 64), Size = new Size(384, 42) });
         }
 
-        void Finish(int contentBottom, ModernButton accept, ModernButton cancel)
+        void Finish(int contentBottom, ModernButton accept, ModernButton cancel, int footerTabIndex = 1)
         {
-            FooterPanel footer = new FooterPanel { Dock = DockStyle.Bottom, Height = FooterHeight };
+            FooterPanel footer = new FooterPanel { Dock = DockStyle.Bottom, Height = FooterHeight, TabIndex = footerTabIndex };
             int x = Width96 - 30;
+            if (cancel != null) cancel.TabIndex = 0;
+            if (accept != null) accept.TabIndex = cancel == null ? 0 : 1;
             foreach (ModernButton b in new[] { accept, cancel })
             {
                 if (b == null) continue;
@@ -66,7 +67,7 @@ namespace Lain
             using (FluentPrompt f = new FluentPrompt(title, Fluent.Glyphs.Edit, Fluent.Accent, message))
             {
                 InputBox box = new InputBox { Location = new Point(30, 112), Size = new Size(384, 38), TabIndex = 0 };
-                f._input = new FluentTextBox { Font = Fluent.Ui(11.5F), MaxLength = maxLength, Text = initial ?? string.Empty, Size = new Size(320, 20) };
+                f._input = new FluentTextBox { Font = Fluent.Ui(11.5F), MaxLength = maxLength, Text = initial ?? string.Empty, AccessibleName = string.IsNullOrEmpty(placeholder) ? title : placeholder, AccessibleDescription = message, Size = new Size(320, 20) };
                 box.SetEditor(f._input);
                 Fluent.SetPlaceholder(f._input, placeholder);
                 f.Controls.Add(box);
@@ -96,28 +97,30 @@ namespace Lain
                     Dock = DockStyle.Fill,
                     Font = Fluent.Mono(12F),
                     UseMnemonic = false,
+                    AccessibleName = "One-time recovery code",
+                    AccessibleDescription = "This recovery code is shown only once. Save it before continuing.",
                     Text = code,
                     TextAlign = ContentAlignment.MiddleCenter
                 };
                 card.Controls.Add(recoveryLabel);
                 f.Controls.Add(card);
 
-                ModernButton copy = new ModernButton { Text = "Copy", Glyph = Fluent.Glyphs.Copy, Variant = ButtonVariant.Secondary, Location = new Point(30, 192), Size = new Size(110, 32), TabIndex = 1 };
+                ModernButton copy = new ModernButton { Text = "Copy", Glyph = Fluent.Glyphs.Copy, Variant = ButtonVariant.Secondary, AccessibleName = "Copy recovery code", AccessibleDescription = "Copy the one-time recovery code to the clipboard.", Location = new Point(30, 192), Size = new Size(110, 32), TabIndex = 1 };
                 copy.Click += (s, e) =>
                 {
-                    SecureClipboard.CopySecret(code);
-                    copy.Text = "Copied";
+                    try { copy.Text = SecureClipboard.CopySecret(code) ? "Copied" : "Copy failed"; }
+                    catch { copy.Text = "Copy failed"; }
                 };
                 f.Controls.Add(copy);
 
-                MoonCheck saved = new MoonCheck { Text = "I saved this code somewhere safe", AutoSize = false, Size = new Size(384, 28), Location = new Point(30, 238), TabIndex = 0 };
+                MoonCheck saved = new MoonCheck { Text = "I saved this code somewhere safe", AccessibleName = "Recovery code saved confirmation", AccessibleDescription = "Confirm that you have stored the recovery code somewhere safe.", AutoSize = false, Size = new Size(384, 28), Location = new Point(30, 238), TabIndex = 0 };
                 f.Controls.Add(saved);
 
                 ModernButton done = new ModernButton { Text = "Done", Variant = ButtonVariant.Primary, DialogResult = DialogResult.OK, Enabled = false };
                 saved.CheckedChanged += (s, e) => done.Enabled = saved.Checked;
                 f.FormClosing += (s, e) => { if (!saved.Checked && e.CloseReason == CloseReason.UserClosing) e.Cancel = true; };
                 f.FormClosed += (s, e) => { recoveryLabel.Text = string.Empty; code = string.Empty; };
-                f.Finish(284, done, null);
+                f.Finish(284, done, null, 2);
                 f.CancelButton = null;
                 f.ControlBox = false;
                 f.ActiveControl = copy;

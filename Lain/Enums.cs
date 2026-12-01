@@ -1,14 +1,11 @@
-﻿namespace Lain
-{
-    public enum ThemeMode
-    {
+﻿namespace Lain {
+    public enum ThemeMode {
         Dark,
         Light,
         System
     }
 
-    public enum Theme
-    {
+    public enum Theme {
         Amethyst,
         Azurite,
         Amber,
@@ -17,16 +14,14 @@
         Silver
     }
 
-    internal enum LoginType
-    {
+    internal enum LoginType {
         Login,
         Authorize,
         Remove,
         RemoveAll
     }
 
-    internal enum NewType
-    {
+    internal enum NewType {
         New,
         Modify
     }

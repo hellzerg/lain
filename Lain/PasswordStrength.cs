@@ -6,10 +6,8 @@ using System.Drawing.Drawing2D;
 using System.Linq;
 using System.Windows.Forms;
 
-namespace Lain
-{
-    internal struct StrengthResult
-    {
+namespace Lain {
+    internal struct StrengthResult {
         internal int Score;      // 0 (very weak) .. 4 (very strong); -1 for empty
         internal double Bits;    // rough effective entropy
         internal string Label;
@@ -32,8 +30,7 @@ namespace Lain
 
     // Offline password strength estimate: effective entropy of the characters after discounting repeats,
     // sequences, keyboard runs, years and common passwords/words. Deliberately conservative.
-    internal static class PasswordStrength
-    {
+    internal static class PasswordStrength {
         internal const int WeakBelow = 2;
         internal const int MinimumMasterPasswordLength = 15;
         internal const int MinimumMfaMasterPasswordLength = 12;
@@ -206,8 +203,7 @@ namespace Lain
 
     // Four-segment strength bar with a label, shown under password fields.
     [DesignerCategory("Code")]
-    public sealed class StrengthMeter : Control
-    {
+    public sealed class StrengthMeter : Control {
         StrengthResult _result = new StrengthResult { Score = -1, Label = string.Empty, Hint = string.Empty };
 
         public StrengthMeter()
@@ -217,6 +213,9 @@ namespace Lain
             SetStyle(ControlStyles.Selectable, false);
             TabStop = false;
             Font = Fluent.Ui(9F);
+            AccessibleRole = AccessibleRole.ProgressBar;
+            AccessibleName = "Password strength";
+            AccessibleDescription = "Enter a password to evaluate its strength.";
         }
 
         internal StrengthResult Result { get { return _result; } }
@@ -224,6 +223,9 @@ namespace Lain
         internal void Evaluate(string password, params string[] context)
         {
             _result = PasswordStrength.Evaluate(password, context);
+            AccessibleDescription = _result.Score < 0
+                ? "Enter a password to evaluate its strength."
+                : _result.Label + (_result.Hint.Length > 0 ? ". " + _result.Hint : string.Empty);
             Invalidate();
         }
 
@@ -235,7 +237,7 @@ namespace Lain
 
             int barWidth = Math.Min(Fluent.Scale(this, 168), Width / 2);
             int gap = Fluent.Scale(this, 4);
-            int h = Fluent.Scale(this, 4);
+            int h = Fluent.Scale(this, 5);
             int y = (Height - h) / 2;
             int seg = (barWidth - gap * 3) / 4;
             int filled = _result.Score < 0 ? 0 : Math.Min(4, _result.Score + 1);
@@ -251,18 +253,23 @@ namespace Lain
                 }
             }
 
-            if (_result.Score < 0) return;
-
             int x = barWidth + Fluent.Scale(this, 12);
             Rectangle rect = new Rectangle(x, 0, Width - x, Height);
             TextFormatFlags flags = TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
-            Fluent.DrawText(g, _result.Label, Font, rect, _result.Color, back, flags);
+            if (_result.Score < 0)
+            {
+                Fluent.DrawText(g, "Password strength", Font, rect, Fluent.TextSecondary, back, flags);
+                return;
+            }
 
+            Fluent.DrawText(g, _result.Label, Font, rect, _result.Color, back, flags);
             if (_result.Hint.Length > 0)
             {
                 int lw = Fluent.MeasureText(g, _result.Label, Font, Size.Empty, flags).Width + Fluent.Scale(this, 8);
-                Fluent.DrawText(g, "\u00B7  " + _result.Hint, Font, new Rectangle(x + lw, 0, Width - x - lw, Height), Fluent.TextSecondary, back,
-                    flags | TextFormatFlags.EndEllipsis);
+                int hintX = Math.Min(Width, x + lw);
+                Fluent.DrawText(g, "\u00B7  " + _result.Hint,
+                    Font, new Rectangle(hintX, 0, Math.Max(0, Width - hintX), Height),
+                    Fluent.TextSecondary, back, flags | TextFormatFlags.EndEllipsis);
             }
         }
     }

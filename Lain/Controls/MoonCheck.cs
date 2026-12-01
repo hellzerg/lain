@@ -4,18 +4,15 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Windows.Forms;
 
-namespace Lain
-{
-    public enum CheckStyle
-    {
+namespace Lain {
+    public enum CheckStyle {
         Checkbox,
         Switch
     }
 
     // Owner-drawn checkbox / toggle switch.
     [DesignerCategory("Code")]
-    public sealed class MoonCheck : CheckBox
-    {
+    public sealed class MoonCheck : CheckBox {
         readonly Timer _animation = new Timer { Interval = 15 };
         float _progress;
         bool _over;

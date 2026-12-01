@@ -72,7 +72,7 @@
             this.lblDescription.AutoSize = true;
             this.lblDescription.Location = new System.Drawing.Point(123, 84);
             this.lblDescription.Name = "lblDescription";
-            this.lblDescription.Text = "A simple and secure password manager.";
+            this.lblDescription.Text = "Military-grade password manager";
             // 
             // l2
             // 

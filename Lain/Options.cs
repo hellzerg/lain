@@ -4,15 +4,14 @@ using System.IO;
 using System.Linq;
 using System.Windows.Forms;
 
-namespace Lain
-{
-    public sealed class SettingsJson
-    {
+namespace Lain {
+    public sealed class SettingsJson {
         public Theme Color { get; set; }
         public ThemeMode ThemeMode { get; set; }
         public bool Authorize { get; set; }
         public bool AutoStart { get; set; }
         public bool AutoLock { get; set; }
+        public bool LockWhenMinimized { get; set; }
         public bool AutoSizeColumns { get; set; }
         public bool HidePasswords { get; set; }
         public int Minutes { get; set; }
@@ -34,6 +33,7 @@ namespace Lain
         public bool EnforceMinPerType { get; set; } = true;
         public int GeneratorMinPerType { get; set; } = 1;
         public string GeneratorSymbols { get; set; } = RandomPassword.DefaultSymbols;
+        public bool ExcludeAmbiguousCharacters { get; set; }
 
         // Settings files before 4.0 had one switch for both date columns; read it once, never write it back.
         [JsonProperty("ShowDateColumns")]
@@ -43,14 +43,14 @@ namespace Lain
         public int LegacyBackupUnlocks { get; set; }
     }
 
-    internal static class Options
-    {
+    internal static class Options {
+        internal static readonly Size DefaultWindowSize = new Size(1200, 681);
         internal static Color ForegroundColor = Color.FromArgb(153, 102, 204);
         internal static Color ForegroundAccentColor = Color.FromArgb(134, 89, 179);
         internal static Color BackgroundColor = Color.FromArgb(20, 20, 20);
 
         internal readonly static string ThemeFlag = "themeable";
-        readonly static string _settingsFile = Path.Combine(Required.DataFolder, "Lain.json");
+        readonly static string _settingsFile = Path.Combine(Required.LainFolder, "Lain.json");
 
         internal static SettingsJson CurrentOptions = new SettingsJson();
 
@@ -84,6 +84,11 @@ namespace Lain
         private static void SetTheme(Form f, Color c1, Color c2)
         {
             dynamic c;
+            // Accent is used as foreground text and as the primary-button fill. Keep it legible
+            // against the active palette in both light and dark modes; the extra margin also
+            // preserves readable button text while the primary button is hovered.
+            c1 = Fluent.EnsureContrast(c1, Fluent.Surface, 6.2);
+            c2 = Fluent.EnsureContrast(c2, Fluent.Surface, 6.2);
             ForegroundColor = c1;
             ForegroundAccentColor = c2;
 
@@ -94,6 +99,7 @@ namespace Lain
                 if (x is Button && !(x is ModernButton))
                 {
                     c.BackColor = c1;
+                    c.ForeColor = Fluent.OnColor(c1);
                     c.FlatAppearance.BorderColor = c1;
                     c.FlatAppearance.MouseDownBackColor = c2;
                     c.FlatAppearance.MouseOverBackColor = c2;
@@ -151,7 +157,7 @@ namespace Lain
                 CurrentOptions.AutoStart = false;
                 CurrentOptions.AutoSizeColumns = true;
                 CurrentOptions.WindowLocation = null;
-                CurrentOptions.WindowSize = new Size(907, 681);
+                CurrentOptions.WindowSize = DefaultWindowSize;
                 CurrentOptions.FontSize = 1;
                 CurrentOptions.WindowState = FormWindowState.Normal;
                 CurrentOptions.GeneratorSymbols = RandomPassword.DefaultSymbols;
@@ -178,13 +184,15 @@ namespace Lain
                     ? RandomPassword.DefaultSymbols
                     : RandomPassword.SanitizeSymbols(CurrentOptions.GeneratorSymbols);
 
-                if (CurrentOptions.WindowSize.IsEmpty)
+                if (CurrentOptions.WindowSize.IsEmpty ||
+                    (!CurrentOptions.WindowLocation.HasValue && CurrentOptions.WindowSize == new Size(907, 681)))
                 {
-                    CurrentOptions.WindowSize = new Size(907, 681);
+                    CurrentOptions.WindowSize = DefaultWindowSize;
                     SaveSettings();
                 }
             }
             RandomPassword.Symbols = CurrentOptions.GeneratorSymbols;
+            RandomPassword.ExcludeAmbiguousCharacters = CurrentOptions.ExcludeAmbiguousCharacters;
         }
     }
 }

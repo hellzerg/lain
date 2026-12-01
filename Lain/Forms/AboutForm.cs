@@ -2,10 +2,8 @@
 using System.Diagnostics;
 using System.Windows.Forms;
 
-namespace Lain
-{
-    public sealed partial class AboutForm : Form
-    {
+namespace Lain {
+    public sealed partial class AboutForm : Form {
         public AboutForm()
         {
             InitializeComponent();

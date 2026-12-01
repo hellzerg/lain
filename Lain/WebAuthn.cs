@@ -4,12 +4,10 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 
-namespace Lain
-{
+namespace Lain {
     // Minimal wrapper over the Windows WebAuthn API (webauthn.dll) for FIDO2 security keys with the hmac-secret (PRF)
     // extension. Credentials are non-discoverable: the credential IDs are kept in the vault's key file.
-    internal static class WebAuthn
-    {
+    internal static class WebAuthn {
         internal const string RpId = "lain.local";
         const string Origin = "https://" + RpId;
         const int MinApiVersion = 4;
@@ -21,8 +19,7 @@ namespace Lain
         internal const int CoseCurveP256 = 1;
         internal const int AuthenticatorAttachmentCrossPlatform = 2;
 
-        internal sealed class Credential
-        {
+        internal sealed class Credential {
             internal byte[] CredentialId;
             internal byte[] Salt;
             internal int Algorithm;
@@ -42,8 +39,7 @@ namespace Lain
             }
         }
 
-        internal sealed class Assertion
-        {
+        internal sealed class Assertion {
             internal byte[] CredentialId;
             internal byte[] Secret;
             internal bool SignatureVerified;
@@ -52,8 +48,7 @@ namespace Lain
             internal bool IsEnrollmentProof;
         }
 
-        internal sealed class WebAuthnException : Exception
-        {
+        internal sealed class WebAuthnException : Exception {
             internal readonly bool Cancelled;
 
             internal WebAuthnException(string message, bool cancelled = false) : base(message)
@@ -107,8 +102,11 @@ namespace Lain
                 byte[] userId = RandomBytes(16);
                 UserInfo user = new UserInfo
                 {
-                    dwVersion = 1, cbId = userId.Length, pbId = n.Bytes(userId),
-                    pwszName = n.Str(displayName), pwszDisplayName = n.Str(displayName)
+                    dwVersion = 1,
+                    cbId = userId.Length,
+                    pbId = n.Bytes(userId),
+                    pwszName = n.Str(displayName),
+                    pwszDisplayName = n.Str(displayName)
                 };
 
                 // Registration policy: ES256 (ECDSA P-256 / SHA-256) only.
@@ -233,7 +231,8 @@ namespace Lain
                 {
                     credSalts[i] = new CredSalt
                     {
-                        cbCredID = credentials[i].CredentialId.Length, pbCredID = n.Bytes(credentials[i].CredentialId),
+                        cbCredID = credentials[i].CredentialId.Length,
+                        pbCredID = n.Bytes(credentials[i].CredentialId),
                         pHmacSecretSalt = n.Struct(saltStructs[i])
                     };
                 }
@@ -698,8 +697,7 @@ namespace Lain
         }
 
         // Tracks unmanaged allocations for one call.
-        sealed class Native : IDisposable
-        {
+        sealed class Native : IDisposable {
             readonly List<IntPtr> _blocks = new List<IntPtr>();
 
             internal IntPtr Str(string s)
@@ -803,8 +801,7 @@ namespace Lain
 
         // WEBAUTHN_AUTHENTICATOR_MAKE_CREDENTIAL_OPTIONS up to version 8 (Windows reads only the fields of dwVersion)
         [StructLayout(LayoutKind.Sequential)]
-        struct MakeOptions
-        {
+        struct MakeOptions {
             public int dwVersion, dwTimeoutMilliseconds;
             public Credentials CredentialList;
             public Extensions Extensions;
@@ -822,8 +819,7 @@ namespace Lain
 
         // WEBAUTHN_AUTHENTICATOR_GET_ASSERTION_OPTIONS up to version 6
         [StructLayout(LayoutKind.Sequential)]
-        struct GetOptions
-        {
+        struct GetOptions {
             public int dwVersion, dwTimeoutMilliseconds;
             public Credentials CredentialList;
             public Extensions Extensions;
@@ -836,8 +832,7 @@ namespace Lain
 
         // WEBAUTHN_CREDENTIAL_ATTESTATION up to version 2
         [StructLayout(LayoutKind.Sequential)]
-        struct Attestation
-        {
+        struct Attestation {
             public int dwVersion;
             public IntPtr pwszFormatType;
             public int cbAuthenticatorData;
@@ -856,8 +851,7 @@ namespace Lain
         // WEBAUTHN_CREDENTIAL_ATTESTATION up to version 7. Only used for field offsets: Windows may return a shorter
         // (older) struct, so fields are read individually after checking dwVersion.
         [StructLayout(LayoutKind.Sequential)]
-        struct AttestationV7
-        {
+        struct AttestationV7 {
             public Attestation Base;
             public int dwUsedTransport, bEpAtt, bLargeBlobSupported, bResidentKey, bPrfEnabled, cbUnsignedExtensionOutputs;
             public IntPtr pbUnsignedExtensionOutputs, pHmacSecret;
@@ -871,8 +865,7 @@ namespace Lain
 
         // WEBAUTHN_ASSERTION up to version 3
         [StructLayout(LayoutKind.Sequential)]
-        struct AssertionNative
-        {
+        struct AssertionNative {
             public int dwVersion, cbAuthenticatorData;
             public IntPtr pbAuthenticatorData;
             public int cbSignature;

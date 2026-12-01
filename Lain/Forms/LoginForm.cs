@@ -1,18 +1,24 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
-namespace Lain
-{
-    public sealed partial class LoginForm : Form
-    {
+namespace Lain {
+    public sealed partial class LoginForm : Form {
         LoginType _type;
         KeyMode _mode;
         bool _showPassword = false;
         bool _busy;
+        readonly IconLabel _keyModeOption = new IconLabel
+        {
+            Glyph = Fluent.Glyphs.Key,
+            Fallback = "K",
+            IconSize = 13F,
+            Clickable = true,
+            AccessibleName = "Use security key instead"
+        };
+        readonly ToolTip _loginToolTip = new ToolTip();
 
         internal LoginForm(LoginType type, FormWindowState state = FormWindowState.Normal)
         {
@@ -31,14 +37,42 @@ namespace Lain
             _type = type;
 
             passwordBox.SetEditor(txtPassword);
+            passwordBox.SetLeading(new IconLabel
+            {
+                Glyph = Fluent.Glyphs.Lock,
+                Fallback = "P",
+                IconSize = 13F
+            });
             passwordBox.AddTrailing(pictureBox1);
             Fluent.SetPlaceholder(txtPassword, "Master password");
+            txtPassword.AccessibleName = "Master password";
             Fluent.SetEye(pictureBox1, false);
+            pictureBox1.AccessibleName = "Show master password";
+            pictureBox1.AccessibleDescription = "Toggle visibility of the master password";
+            pictureBox1.TabIndex = 1;
+            _keyModeOption.TabIndex = 1;
+            btnOk.AccessibleName = "Unlock vault";
+            btnKey.AccessibleName = "Unlock with security key";
+            btnRecovery.AccessibleName = "Use recovery code";
+            btnExit.AccessibleName = "Exit Lain";
+            status.AccessibleName = "Vault authentication state";
+            status.AccessibleRole = AccessibleRole.StatusBar;
             label1.ForeColor = Fluent.TextSecondary;
+            lblRecovery.ForeColor = Fluent.TextSecondary;
             lblError.ForeColor = Fluent.Danger;
             recoveryBox.SetEditor(txtRecovery);
+            recoveryBox.AddTrailing(_keyModeOption);
+            _keyModeOption.Visible = false;
+            _keyModeOption.Click += keyModeOption_Click;
+            _keyModeOption.AccessibleDescription = "Switch from entering a recovery code to using a registered security key.";
+            _loginToolTip.SetToolTip(_keyModeOption, "Use security key instead");
             Fluent.SetPlaceholder(txtRecovery, "Recovery code");
-            FormClosed += (s, e) => ClearFields();
+            btnRecovery.Glyph = Fluent.Glyphs.Shield;
+            FormClosed += (s, e) =>
+            {
+                ClearFields();
+                _loginToolTip.Dispose();
+            };
             Fluent.StyleDialog(this);
         }
 
@@ -59,6 +93,7 @@ namespace Lain
         {
             Cursor = busy ? Cursors.WaitCursor : Cursors.Default;
             btnOk.Enabled = btnKey.Enabled = btnRecovery.Enabled = !busy;
+            _keyModeOption.Enabled = !busy;
             txtPassword.ReadOnly = txtRecovery.ReadOnly = busy;
             _busy = busy;
         }
@@ -163,14 +198,15 @@ namespace Lain
             catch (WebAuthn.WebAuthnException ex)
             {
                 SetBusy(false);
-                if (!ex.Cancelled) FluentMessageBox.Show(ex.Message, "Lain", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                if (!ex.Cancelled) FluentMessageBox.Show(this, ex.Message, "Security key error", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 FocusInput();
                 return;
             }
             catch (Exception ex)
             {
                 SetBusy(false);
-                FluentMessageBox.Show(ex.Message, "Lain", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                FluentMessageBox.Show(this, ex.Message, IsLogin ? "Vault unlock failed" : "Authentication failed",
+                    MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return;
             }
             SetBusy(false);
@@ -179,6 +215,13 @@ namespace Lain
             {
                 txtPassword.Text = string.Empty;
                 txtRecovery.Text = string.Empty;
+
+                if (_type == LoginType.Login)
+                {
+                    string recoveryMessage = CryLain.TakeVaultRecoveryMessage();
+                    if (!string.IsNullOrEmpty(recoveryMessage))
+                        FluentMessageBox.Show(this, recoveryMessage, "Vault status", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
 
                 switch (_type)
                 {
@@ -219,11 +262,30 @@ namespace Lain
 
         private void btnRecovery_Click(object sender, EventArgs e)
         {
+            if (_busy || !IsLogin || _mode != KeyMode.Both || !WebAuthn.IsAvailable) return;
+
             btnRecovery.Visible = false;
             recoveryBox.Visible = true;
+            lblRecovery.Visible = true;
+            _keyModeOption.Visible = true;
             lblError.Visible = false;
             label1.Text = "Enter your master password and the recovery code you saved.";
             (txtPassword.TextLength > 0 ? (Control)txtRecovery : txtPassword).Focus();
+        }
+
+        private void keyModeOption_Click(object sender, EventArgs e)
+        {
+            if (_busy || !IsLogin || _mode != KeyMode.Both || !recoveryBox.Visible) return;
+
+            txtRecovery.Clear();
+            recoveryBox.Visible = false;
+            lblRecovery.Visible = false;
+            _keyModeOption.Visible = false;
+            btnRecovery.Visible = true;
+            lblError.Visible = false;
+            label1.Text = "Enter your password, then touch your security key.";
+            txtPassword.Focus();
+            txtPassword.SelectionStart = txtPassword.TextLength;
         }
 
         private void LayoutKeyOptions()
@@ -232,10 +294,13 @@ namespace Lain
             bool showKey = _mode == KeyMode.Either && keysUsable;
             bool showRecovery = IsLogin && _mode == KeyMode.Both;
 
+            bool recoverySelected = recoveryBox.Visible;
             btnKey.Visible = showKey;
-            btnRecovery.Visible = showRecovery && keysUsable;
+            btnRecovery.Visible = showRecovery && keysUsable && !recoverySelected;
             // without WebAuthn the recovery code is the only second factor left
-            recoveryBox.Visible = showRecovery && !keysUsable;
+            recoveryBox.Visible = showRecovery && (!keysUsable || recoverySelected);
+            lblRecovery.Visible = recoveryBox.Visible;
+            _keyModeOption.Visible = showRecovery && keysUsable && recoveryBox.Visible;
 
             if (IsLogin && _mode == KeyMode.Both)
             {
@@ -244,10 +309,9 @@ namespace Lain
                     : "Enter your master password and your recovery code.";
             }
 
-            if (!showKey && !showRecovery)
-            {
-                this.ClientSize = new System.Drawing.Size(this.ClientSize.Width, 294);
-            }
+            this.ClientSize = new System.Drawing.Size(
+                this.ClientSize.Width,
+                Fluent.Scale(this, showKey || showRecovery ? 394 : 326));
         }
         private void txtPassword_TextChanged(object sender, EventArgs e)
         {
@@ -278,10 +342,16 @@ namespace Lain
         {
             switch (_type)
             {
+                case LoginType.Login:
+                    status.Text = "Vault locked";
+                    status.AccessibleDescription = "The vault is locked. Authenticate to unlock it.";
+                    break;
+
                 case LoginType.Authorize:
                     btnExit.Text = "Cancel";
                     btnOk.Text = "Confirm";
                     status.Text = "Confirm it's you";
+                    status.AccessibleDescription = "Authentication is required before continuing.";
                     label1.Text = "Enter your master password to continue.";
                     break;
 
@@ -289,6 +359,7 @@ namespace Lain
                     btnExit.Text = "Cancel";
                     btnOk.Text = "Delete";
                     status.Text = "Delete this account?";
+                    status.AccessibleDescription = "Authentication is required to delete this account.";
                     label1.Text = "Enter your master password to confirm.";
                     break;
 
@@ -296,6 +367,7 @@ namespace Lain
                     btnExit.Text = "Cancel";
                     btnOk.Text = "Delete all";
                     status.Text = "Delete all accounts?";
+                    status.AccessibleDescription = "Authentication is required to delete all accounts.";
                     label1.Text = "This can't be undone. Enter your master password to confirm.";
                     break;
             }
@@ -327,6 +399,7 @@ namespace Lain
             _showPassword = !_showPassword;
             txtPassword.UseSystemPasswordChar = !_showPassword;
             Fluent.SetEye(pictureBox1, _showPassword);
+            pictureBox1.AccessibleName = _showPassword ? "Hide master password" : "Show master password";
             txtPassword.Focus();
             txtPassword.SelectionStart = txtPassword.TextLength;
         }

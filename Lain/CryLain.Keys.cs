@@ -4,10 +4,18 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Text;
 
-namespace Lain
-{
-    internal enum KeyMode
-    {
+namespace Lain {
+    internal sealed class VaultRestoreException : IOException {
+        internal string RecoveryPath { get; private set; }
+
+        internal VaultRestoreException(string message, string recoveryPath, Exception inner)
+            : base(message, inner)
+        {
+            RecoveryPath = recoveryPath;
+        }
+    }
+
+    internal enum KeyMode {
         Off = 0,
         // the master password or any security key unlocks the vault
         Either = 1,
@@ -15,15 +23,13 @@ namespace Lain
         Both = 2
     }
 
-    internal sealed class UnlockFactor
-    {
+    internal sealed class UnlockFactor {
         internal string Password;
         internal WebAuthn.Assertion Key;
         internal string RecoveryCode;
     }
 
-    internal sealed class SecurityKeyInfo
-    {
+    internal sealed class SecurityKeyInfo {
         internal string Name;
         internal byte[] CredentialId;
         internal byte[] Salt;
@@ -57,8 +63,7 @@ namespace Lain
      *  prf is the hmac-secret (WebAuthn PRF) output of the authenticator for prfSalt; it never leaves memory.
      *  The mode is bound cryptographically: changing it in the file makes every slot fail to open.
      */
-    internal static partial class CryLain
-    {
+    internal static partial class CryLain {
         static readonly byte[] KeysMagicV1 = Encoding.ASCII.GetBytes("LAINKEY1");
         static readonly byte[] KeysMagicV2 = Encoding.ASCII.GetBytes("LAINKEY2");
         const int SecretSize = 32;
@@ -76,8 +81,7 @@ namespace Lain
         const string RecoveryAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
         const int RecoveryLength = 30;
 
-        sealed class KeyFile
-        {
+        sealed class KeyFile {
             internal KeyMode Mode;
             internal int PwIterations;
             internal byte[] PwSalt;
@@ -91,8 +95,7 @@ namespace Lain
             internal byte[] Body, Mac;
         }
 
-        sealed class KeySlot
-        {
+        sealed class KeySlot {
             internal string Name;
             internal byte[] CredentialId;
             internal byte[] Salt;
@@ -296,7 +299,7 @@ namespace Lain
             {
                 Array.Clear(s, 0, s.Length);
             }
-            ReplaceKeyFile(f, session, "The security key could not be added");
+            ReplaceKeyFile(f, session, "The security key could not be added", password);
         }
 
         internal static void RemoveSecurityKey(VaultKey session, string password, byte[] credentialId)
@@ -306,7 +309,7 @@ namespace Lain
             if (index < 0) throw new InvalidOperationException("This security key is not part of the vault.");
             if (f.Keys.Count == 1) throw new InvalidOperationException("The last security key can't be removed. Turn security keys off instead.");
             f.Keys.RemoveAt(index);
-            ReplaceKeyFile(f, session, "The security key could not be removed");
+            ReplaceKeyFile(f, session, "The security key could not be removed", password);
         }
 
         internal static void RenameSecurityKey(VaultKey session, byte[] credentialId, string name)
@@ -336,7 +339,7 @@ namespace Lain
                 SetModeSlots(f, k, s);
                 string code = mode == KeyMode.Both ? SetRecovery(f, s) : null;
                 if (mode == KeyMode.Either) ClearRecovery(f);
-                ReplaceKeyFile(f, session, "The security key mode could not be changed", password);
+                ReplaceKeyFile(f, session, "The security key mode could not be changed", password, code);
                 return code;
             }
             finally
@@ -354,7 +357,7 @@ namespace Lain
             try
             {
                 string code = SetRecovery(f, s);
-                ReplaceKeyFile(f, session, "A new recovery code could not be made");
+                ReplaceKeyFile(f, session, "A new recovery code could not be made", password, code);
                 return code;
             }
             finally
@@ -367,7 +370,7 @@ namespace Lain
 
         #region Unlock
 
-        static VaultKey UnlockKeyed(UnlockFactor factor, VaultFiles files, out List<LainAccount> accounts)
+        static VaultKey UnlockKeyed(UnlockFactor factor, VaultFiles files, string sourcePath, out List<LainAccount> accounts)
         {
             accounts = null;
             KeyFile f = ReadKeyFile(files.Keys);
@@ -378,7 +381,16 @@ namespace Lain
 
             try
             {
-                accounts = files.Data != null ? ReadData(key, files.Data) : new List<LainAccount>();
+                if (IsVaultBackup(sourcePath))
+                {
+                    accounts = RestoreVaultBackup(sourcePath, key);
+                    files = LoadVaultFile(Required.LainVault);
+                    header = HeaderOf(files);
+                }
+                else
+                {
+                    accounts = files.Data != null ? ReadData(key, files.Data) : new List<LainAccount>();
+                }
                 key = CompleteUnlock(key, header, files, ref accounts, factor);
                 return key;
             }
@@ -837,41 +849,454 @@ namespace Lain
             return f;
         }
 
-        // Builds and checks the new key file in memory, then replaces Lain.keys atomically (restoring it on failure).
-        // With a password, the new file must open the same vault key with it.
-        static void ReplaceKeyFile(KeyFile f, VaultKey session, string what, string password = null)
+        // Replaces the authenticated key section as a small transaction. Old recovery candidates are
+        // retired before the primary changes, so unlock cannot restore a snapshot with revoked factors.
+        static void ReplaceKeyFile(KeyFile f, VaultKey session, string what, string password = null, string recoveryCode = null)
         {
-            byte[] bytes = BuildKeyFile(f, session);
-            KeyFile parsed = ReadKeyFile(bytes);
-            if (!FixedTimeEquals(session.Mac(parsed.Body), parsed.Mac)) throw new InvalidDataException(what + " (the new key file could not be verified).");
-            if (password != null)
-            {
-                using (VaultKey k = OpenSlots(parsed, new UnlockFactor { Password = password }, session, CurrentHeader()))
-                {
-                    if (k == null || !SameKey(k, session)) throw new InvalidDataException(what + " (the new key file could not be verified).");
-                }
-            }
+            if (session == null) throw new ArgumentNullException("session");
 
-            VaultFiles files = LoadFiles();
-            bool hadVault = File.Exists(Required.LainVault);
-            byte[] old = hadVault ? File.ReadAllBytes(Required.LainVault) : null;
+            byte[] keyBytes = null;
+            byte[] sourceBox = null;
+            byte[] currentData = null;
+            byte[] replacementBox = null;
+            byte[] rollbackBox = null;
+            VaultFiles sourceFiles = null;
+            string rollbackPath = null;
+            bool hadVault = false;
+            bool recoveryRetirementStarted = false;
+
             try
-            {
-                WriteVault(files.Data ?? BuildData(session, CurrentHeader(), new List<LainAccount>()), bytes);
-            }
-            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
             {
                 try
                 {
-                    if (old != null) WriteAtomic(Required.LainVault, old);
-                    else File.Delete(Required.LainVault);
+                    // Prepare and authenticate the complete replacement before modifying on-disk state.
+                    keyBytes = BuildKeyFile(f, session);
+                    KeyFile parsedKeyFile = ReadKeyFile(keyBytes);
+                    byte[] expectedMac = session.Mac(parsedKeyFile.Body);
+                    try
+                    {
+                        if (!FixedTimeEquals(expectedMac, parsedKeyFile.Mac))
+                            throw new InvalidDataException("the new key section could not be verified");
+                    }
+                    finally
+                    {
+                        Array.Clear(expectedMac, 0, expectedMac.Length);
+                        if (parsedKeyFile.Body != null) Array.Clear(parsedKeyFile.Body, 0, parsedKeyFile.Body.Length);
+                        if (parsedKeyFile.Mac != null) Array.Clear(parsedKeyFile.Mac, 0, parsedKeyFile.Mac.Length);
+                    }
+
+                    hadVault = File.Exists(Required.LainVault);
+                    if (hadVault)
+                    {
+                        FileInfo info = new FileInfo(Required.LainVault);
+                        if (info.Length <= 0 || info.Length > MaxVaultSize)
+                            throw new InvalidDataException("the active vault has an invalid size");
+                        sourceBox = File.ReadAllBytes(Required.LainVault);
+                        if (sourceBox.Length == 0 || sourceBox.Length > MaxVaultSize)
+                            throw new InvalidDataException("the active vault has an invalid size");
+                        sourceFiles = ParseBox(sourceBox);
+                    }
+                    else
+                    {
+                        // Recovery must have completed during unlock. Do not treat a fallback snapshot as the
+                        // active source when the primary is missing, because it is about to be retired.
+                        if (GetVaultBackupFiles().Length > 0)
+                            throw new InvalidDataException("the active vault is missing while recovery snapshots remain; lock and unlock Lain before changing security keys");
+
+                        // Split-format files remain untouched until the replacement has been verified.
+                        sourceFiles = LoadFiles();
+                    }
+
+                    VerifyKeyChangeFiles(sourceFiles, session);
+                    currentData = sourceFiles.Data ?? BuildData(session, CurrentHeader(), new List<LainAccount>());
+                    replacementBox = BuildBox(currentData, keyBytes);
+                    VerifyKeyChangeContainer(replacementBox, session, password, recoveryCode);
+
+                    // Preserve a verified rollback container for both merged and legacy split vaults.
+                    // Split files remain untouched until the replacement has been fully committed.
+                    rollbackBox = hadVault ? sourceBox : BuildBox(currentData, sourceFiles.Keys);
+                    VerifyKeyChangeContainer(rollbackBox, session, null);
+                    rollbackPath = Path.Combine(Required.LainFolder,
+                        "Lain.vault.keychange-rollback-" + Guid.NewGuid().ToString("N") + ".tmp");
+                    WriteAtomic(rollbackPath, rollbackBox);
+                    if (!FileMatches(rollbackPath, rollbackBox))
+                        throw new IOException("the temporary rollback copy could not be verified");
+
+                    // A failed retirement aborts before the primary is changed. The rollback copy is already safe.
+                    recoveryRetirementStarted = true;
+                    RetireKeyChangeRecoveryFiles(rollbackPath);
                 }
-                catch (IOException) { } catch (UnauthorizedAccessException) { }
-                throw new InvalidDataException(what + " (" + ex.Message + "). Nothing was changed.");
+                catch (Exception ex)
+                {
+                    string cleanup = DeleteKeyChangeRollbackCopy(rollbackPath);
+                    string history = recoveryRetirementStarted
+                        ? " Recovery history may have been partially retired."
+                        : string.Empty;
+                    throw new InvalidDataException(what + " (" + ex.Message + "). The active vault was not modified." + history + cleanup, ex);
+                }
+
+                try
+                {
+                    WriteVault(currentData, keyBytes, false);
+                    VerifyKeyChangeVaultOnDisk(replacementBox, session, password, recoveryCode);
+
+                    // Split-format files are also unlock candidates when the merged vault is absent.
+                    // Do not report the factor change as committed while an old split key section remains.
+                    WipeSplitLeftovers();
+                    string[] splitLeftovers = GetRemainingSplitKeyChangeFiles();
+                    if (splitLeftovers.Length > 0)
+                        throw new IOException("obsolete split-format vault files could not all be retired: " +
+                            string.Join(Environment.NewLine, splitLeftovers));
+                }
+                catch (Exception commitError)
+                {
+                    try { RestoreKeyChangeVault(rollbackPath, hadVault, rollbackBox, session, sourceFiles); }
+                    catch (Exception restoreError)
+                    {
+                        string recovery = File.Exists(rollbackPath)
+                            ? "The encrypted rollback copy was retained at: " + rollbackPath
+                            : "The rollback copy is unavailable. The vault may require manual recovery. Expected path: " + rollbackPath;
+                        throw new VaultRestoreException(what + " failed and Lain could not verify restoration. " + recovery,
+                            rollbackPath, new AggregateException(commitError, restoreError));
+                    }
+
+                    string backupFailure = File.Exists(Required.LainVault) ? TryCreateKeyChangeBackup(session,
+                        "The original vault was restored and verified, but its recovery backup could not be refreshed.") : null;
+                    string rollbackCleanup = DeleteKeyChangeRollbackCopy(rollbackPath);
+                    string restored = " The original vault was restored and verified.";
+                    if (!string.IsNullOrEmpty(backupFailure)) restored += " " + backupFailure;
+                    if (!string.IsNullOrEmpty(rollbackCleanup)) restored += " " + rollbackCleanup;
+                    throw new InvalidDataException(what + " (" + commitError.Message + ")." + restored, commitError);
+                }
+
+                // The new primary is committed and authenticated. A backup failure must not undo the
+                // credential change; it is surfaced as a warning instead.
+                string backupWarning = TryCreateKeyChangeBackup(session,
+                    "The credential change succeeded and the new vault was verified, but a fresh encrypted recovery backup could not be created.");
+                if (!string.IsNullOrEmpty(backupWarning)) AppendVaultBackupWarning(backupWarning);
+
+                string cleanupWarning = DeleteKeyChangeRollbackCopy(rollbackPath);
+                if (!string.IsNullOrEmpty(cleanupWarning))
+                    AppendVaultBackupWarning("The credential change succeeded, but its temporary rollback copy could not be retired. " + cleanupWarning);
             }
-            WipeSplitLeftovers();
+            finally
+            {
+                if (keyBytes != null) Array.Clear(keyBytes, 0, keyBytes.Length);
+                if (sourceBox != null) Array.Clear(sourceBox, 0, sourceBox.Length);
+                if (currentData != null && (sourceFiles == null || !object.ReferenceEquals(currentData, sourceFiles.Data)))
+                    Array.Clear(currentData, 0, currentData.Length);
+                if (replacementBox != null) Array.Clear(replacementBox, 0, replacementBox.Length);
+                if (rollbackBox != null && !object.ReferenceEquals(rollbackBox, sourceBox)) Array.Clear(rollbackBox, 0, rollbackBox.Length);
+                if (sourceFiles != null)
+                {
+                    if (sourceFiles.Data != null) Array.Clear(sourceFiles.Data, 0, sourceFiles.Data.Length);
+                    if (sourceFiles.Keys != null) Array.Clear(sourceFiles.Keys, 0, sourceFiles.Keys.Length);
+                }
+            }
         }
 
+        static void VerifyKeyChangeFiles(VaultFiles files, VaultKey session)
+        {
+            List<LainAccount> accounts = null;
+            try
+            {
+                if (files.Data != null) accounts = ReadData(session, files.Data);
+                VerifyVaultKeyMaterial(session, files);
+            }
+            finally { ForgetKeyChangeAccounts(accounts); }
+        }
+
+        static void VerifyKeyChangeContainer(byte[] box, VaultKey session, string password, string recoveryCode = null)
+        {
+            VaultFiles files = ParseBox(box);
+            try
+            {
+                VerifyKeyChangeFiles(files, session);
+                if (password == null && recoveryCode == null) return;
+                if (files.Keys == null) throw new InvalidDataException("the replacement key section is missing");
+
+                UnlockFactor factor = new UnlockFactor { Password = password, RecoveryCode = recoveryCode };
+                using (VaultKey opened = OpenSlots(ReadKeyFile(files.Keys), factor,
+                    recoveryCode == null ? session : null, HeaderOf(files)))
+                {
+                    if (opened == null || !SameKey(opened, session))
+                        throw new InvalidDataException(recoveryCode == null
+                            ? "the replacement password slot could not reopen the vault"
+                            : "the replacement password and recovery code could not reopen the vault");
+                }
+            }
+            finally
+            {
+                if (files.Data != null) Array.Clear(files.Data, 0, files.Data.Length);
+                if (files.Keys != null) Array.Clear(files.Keys, 0, files.Keys.Length);
+            }
+        }
+
+        static void VerifyKeyChangeVaultOnDisk(byte[] expectedBox, VaultKey session, string password, string recoveryCode = null)
+        {
+            FileInfo info = new FileInfo(Required.LainVault);
+            if (!info.Exists || info.Length <= 0 || info.Length > MaxVaultSize)
+                throw new InvalidDataException("the persisted vault has an invalid size");
+
+            byte[] persisted = File.ReadAllBytes(Required.LainVault);
+            try
+            {
+                if (!FixedTimeEquals(persisted, expectedBox))
+                    throw new IOException("the persisted vault does not match the prepared encrypted container");
+                VerifyKeyChangeContainer(persisted, session, password, recoveryCode);
+            }
+            finally { Array.Clear(persisted, 0, persisted.Length); }
+        }
+
+        static void RetireKeyChangeRecoveryFiles(string rollbackPath)
+        {
+            List<string> paths = new List<string>(GetVaultBackupFiles());
+            paths.AddRange(FindLegacyBackups());
+            string rollingBackup = Path.Combine(Required.LainFolder, "Lain.vault.bak");
+            if (File.Exists(rollingBackup)) paths.Add(rollingBackup);
+            if (File.Exists(rollingBackup + ".tmp")) paths.Add(rollingBackup + ".tmp");
+
+            if (Directory.Exists(Required.LainFolder))
+            {
+                // Retire legacy snapshot generations, including abandoned atomic-write temporaries.
+                paths.AddRange(Directory.GetFiles(Required.LainFolder, "Lain.vault.backup-*.bak*"));
+                // These names are not current unlock candidates, but older releases created them as
+                // transaction copies. Retire them too so superseded slots are not left behind.
+                paths.AddRange(Directory.GetFiles(Required.LainFolder, "Lain.vault.rekey-*.bak*"));
+                paths.AddRange(Directory.GetFiles(Required.LainFolder, "Lain.vault.keychange-rollback-*"));
+            }
+
+            foreach (string path in paths)
+            {
+                if (string.Equals(path, rollbackPath, StringComparison.OrdinalIgnoreCase) || !File.Exists(path)) continue;
+                File.SetAttributes(path, FileAttributes.Normal);
+                if (path.EndsWith(".bak", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (!WipeFile(path) && File.Exists(path))
+                        throw new IOException("an obsolete encrypted recovery copy could not be retired: " + path);
+                }
+                else File.Delete(path);
+
+                if (File.Exists(path)) throw new IOException("an obsolete recovery file could not be retired: " + path);
+            }
+
+            // Re-enumerate after retirement. A credential change must not proceed while any old
+            // snapshot or abandoned transaction copy remains eligible for later recovery.
+            List<string> remaining = new List<string>(GetVaultBackupFiles());
+            remaining.AddRange(FindLegacyBackups());
+            if (File.Exists(rollingBackup)) remaining.Add(rollingBackup);
+            if (File.Exists(rollingBackup + ".tmp")) remaining.Add(rollingBackup + ".tmp");
+            if (Directory.Exists(Required.LainFolder))
+            {
+                remaining.AddRange(Directory.GetFiles(Required.LainFolder, "Lain.vault.backup-*.bak*"));
+                remaining.AddRange(Directory.GetFiles(Required.LainFolder, "Lain.vault.rekey-*.bak*"));
+                remaining.AddRange(Directory.GetFiles(Required.LainFolder, "Lain.vault.keychange-rollback-*"));
+            }
+
+            List<string> unresolved = new List<string>();
+            foreach (string path in remaining)
+            {
+                if (!File.Exists(path) || string.Equals(path, rollbackPath, StringComparison.OrdinalIgnoreCase)) continue;
+                bool alreadyListed = false;
+                foreach (string existing in unresolved)
+                {
+                    if (string.Equals(existing, path, StringComparison.OrdinalIgnoreCase))
+                    {
+                        alreadyListed = true;
+                        break;
+                    }
+                }
+                if (!alreadyListed) unresolved.Add(path);
+            }
+            if (unresolved.Count > 0)
+                throw new IOException("Obsolete recovery files remain and the credential change was not committed:" +
+                    Environment.NewLine + string.Join(Environment.NewLine, unresolved.ToArray()));
+        }
+
+        static void RestoreKeyChangeVault(string rollbackPath, bool hadVault, byte[] originalRollbackBox, VaultKey session, VaultFiles originalSplitFiles)
+        {
+            if (!hadVault)
+            {
+                try
+                {
+                    if (File.Exists(Required.LainVault)) File.Delete(Required.LainVault);
+                    if (File.Exists(Required.LainVault)) throw new IOException("the incomplete replacement vault could not be removed");
+
+                    VaultFiles restoredSplitFiles = LoadFiles();
+                    try
+                    {
+                        VerifyKeyChangeFiles(restoredSplitFiles, session);
+                        if (originalSplitFiles == null ||
+                            !SameOptionalKeyChangeBytes(restoredSplitFiles.Data, originalSplitFiles.Data) ||
+                            !SameOptionalKeyChangeBytes(restoredSplitFiles.Keys, originalSplitFiles.Keys))
+                            throw new InvalidDataException("the original split-format vault files could not be verified unchanged");
+                    }
+                    finally
+                    {
+                        if (restoredSplitFiles.Data != null) Array.Clear(restoredSplitFiles.Data, 0, restoredSplitFiles.Data.Length);
+                        if (restoredSplitFiles.Keys != null) Array.Clear(restoredSplitFiles.Keys, 0, restoredSplitFiles.Keys.Length);
+                    }
+                    return;
+                }
+                catch (Exception splitRestoreError)
+                {
+                    // If the original split files cannot be re-established, restore the verified combined
+                    // container instead. This keeps the vault openable even if removing the new primary failed.
+                    try { RestoreKeyChangePrimaryFromRollback(rollbackPath, originalRollbackBox, session, splitRestoreError); }
+                    catch (Exception combinedRestoreError)
+                    {
+                        throw new AggregateException("Both split-file restoration and combined-vault restoration failed.",
+                            splitRestoreError, combinedRestoreError);
+                    }
+                    return;
+                }
+            }
+
+            RestoreKeyChangePrimaryFromRollback(rollbackPath, originalRollbackBox, session, null);
+        }
+
+        static void RestoreKeyChangePrimaryFromRollback(string rollbackPath, byte[] originalRollbackBox, VaultKey session, Exception precedingError)
+        {
+            if (string.IsNullOrEmpty(rollbackPath) || !File.Exists(rollbackPath))
+                throw new IOException("the verified rollback copy is unavailable: " + rollbackPath, precedingError);
+
+            FileInfo info = new FileInfo(rollbackPath);
+            if (!info.Exists || info.Length <= 0 || info.Length > MaxVaultSize)
+                throw new InvalidDataException("the encrypted rollback copy has an invalid size", precedingError);
+
+            byte[] rollback = File.ReadAllBytes(rollbackPath);
+            try
+            {
+                if (originalRollbackBox == null || !FixedTimeEquals(rollback, originalRollbackBox))
+                    throw new InvalidDataException("the rollback copy does not match the original vault", precedingError);
+                VerifyKeyChangeContainer(rollback, session, null);
+                WriteAtomic(Required.LainVault, rollback);
+                VerifyKeyChangeVaultOnDisk(rollback, session, null);
+            }
+            finally { Array.Clear(rollback, 0, rollback.Length); }
+        }
+
+        static bool SameOptionalKeyChangeBytes(byte[] left, byte[] right)
+        {
+            if (left == null || right == null) return left == null && right == null;
+            return FixedTimeEquals(left, right);
+        }
+
+        static string TryCreateKeyChangeBackup(VaultKey session, string failureMessage)
+        {
+            byte[] box = null;
+            string backupPath = Path.Combine(Required.LainFolder, "Lain.vault.bak");
+            try
+            {
+                FileInfo info = new FileInfo(Required.LainVault);
+                if (!info.Exists || info.Length <= 0 || info.Length > MaxVaultSize)
+                    throw new InvalidDataException("the active vault has an invalid size");
+
+                box = File.ReadAllBytes(Required.LainVault);
+                if (box.Length == 0 || box.Length > MaxVaultSize)
+                    throw new InvalidDataException("the active vault has an invalid size");
+
+                VerifyKeyChangeContainer(box, session, null);
+                if (!FileMatches(Required.LainVault, box))
+                    throw new IOException("the active vault changed while its recovery copy was prepared");
+
+                string createdBackupPath = CreateVaultBackupSnapshot(Required.LainFolder, box);
+                if (!string.Equals(createdBackupPath, backupPath, StringComparison.OrdinalIgnoreCase))
+                    throw new IOException("the recovery backup was created at an unexpected path: " + createdBackupPath);
+                if (!FileMatches(backupPath, box) || !FileMatches(Required.LainVault, box))
+                    throw new IOException("the recovery backup or active vault changed during verification: " + backupPath);
+
+                return null;
+            }
+            catch (Exception ex)
+            {
+                // The old candidates were retired before commit. Clean only the snapshot created by this
+                // attempt; never enumerate and delete unrelated files after the new primary is committed.
+                List<string> cleanupFailures = new List<string>();
+                foreach (string path in new[] { backupPath + ".tmp", backupPath })
+                {
+                    if (!File.Exists(path)) continue;
+                    try
+                    {
+                        File.SetAttributes(path, FileAttributes.Normal);
+                        WipeFile(path);
+                        if (File.Exists(path)) cleanupFailures.Add(path);
+                    }
+                    catch (Exception cleanupError)
+                    {
+                        cleanupFailures.Add(path + " (" + cleanupError.Message + ")");
+                    }
+                }
+
+                string details = failureMessage + Environment.NewLine + Environment.NewLine + ex.Message;
+                if (cleanupFailures.Count > 0)
+                    details += Environment.NewLine + Environment.NewLine + "An incomplete recovery file could not be retired:" +
+                        Environment.NewLine + string.Join(Environment.NewLine, cleanupFailures.ToArray());
+                return details;
+            }
+            finally
+            {
+                if (box != null) Array.Clear(box, 0, box.Length);
+            }
+        }
+
+        static string[] GetRemainingSplitKeyChangeFiles()
+        {
+            List<string> remaining = new List<string>();
+            foreach (string path in new[] { Required.LainData, Required.LainSerial, Required.LainKeys })
+            {
+                if (File.Exists(path)) remaining.Add(path);
+            }
+
+            foreach (string path in FindBackups(SplitTag))
+            {
+                if (File.Exists(path)) remaining.Add(path);
+            }
+
+            return remaining.ToArray();
+        }
+
+        static void ForgetKeyChangeAccounts(List<LainAccount> accounts)
+        {
+            if (accounts == null) return;
+            foreach (LainAccount account in accounts) account.Forget();
+            accounts.Clear();
+        }
+
+        static void AppendVaultBackupWarning(string warning)
+        {
+            if (string.IsNullOrEmpty(warning)) return;
+            _vaultBackupWarning = string.IsNullOrEmpty(_vaultBackupWarning)
+                ? warning
+                : _vaultBackupWarning + Environment.NewLine + Environment.NewLine + warning;
+        }
+
+        static string DeleteKeyChangeRollbackCopy(string rollbackPath)
+        {
+            if (string.IsNullOrEmpty(rollbackPath)) return null;
+
+            List<string> remaining = new List<string>();
+            foreach (string path in new[] { rollbackPath + ".tmp", rollbackPath })
+            {
+                if (!File.Exists(path)) continue;
+                try
+                {
+                    File.SetAttributes(path, FileAttributes.Normal);
+                    WipeFile(path);
+                }
+                catch (Exception ex)
+                {
+                    remaining.Add(path + " (" + ex.Message + ")");
+                    continue;
+                }
+
+                if (File.Exists(path)) remaining.Add(path);
+            }
+
+            return remaining.Count == 0
+                ? null
+                : "The temporary rollback file could not be fully retired:" + Environment.NewLine + string.Join(Environment.NewLine, remaining.ToArray());
+        }
         #endregion
 
         #region Key file

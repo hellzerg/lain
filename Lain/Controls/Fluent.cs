@@ -1,4 +1,5 @@
-﻿using System;
+﻿using Microsoft.Win32;
+using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing;
@@ -8,15 +9,11 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
-using Microsoft.Win32;
 
-namespace Lain
-{
+namespace Lain {
     // Shared palette, icons and window chrome helpers for the modern (Fluent-inspired) look.
-    internal static class Fluent
-    {
-        sealed class Palette
-        {
+    internal static class Fluent {
+        sealed class Palette {
             internal readonly Color Background;
             internal readonly Color Surface;
             internal readonly Color Control;
@@ -71,8 +68,8 @@ namespace Lain
                     Danger = Color.FromArgb(196, 43, 28);
                     Success = Color.FromArgb(16, 124, 16);
                     Warning = Color.FromArgb(157, 93, 0);
-                    Caution = Color.FromArgb(194, 84, 0);
-                    Favorite = Color.FromArgb(154, 103, 0);
+                    Caution = Color.FromArgb(173, 74, 0);
+                    Favorite = Color.FromArgb(138, 90, 0);
                 }
             }
         }
@@ -144,6 +141,8 @@ namespace Lain
 
         internal static Color Accent { get { return Options.ForegroundColor; } }
         internal static Color OnAccent { get { return OnColor(Accent); } }
+        internal static Color MenuItemHover { get { return ControlHover; } }
+        internal static Color MenuItemHoverBorder { get { return Border; } }
 
         // Windows 11 ships Segoe UI Variable (optical sizes, hinted for ClearType); Windows 10 falls back to Segoe UI.
         // GDI+ truncates family names to 31 chars, hence "Display Semib".
@@ -177,8 +176,7 @@ namespace Lain
         }
 
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]
-        sealed class LogFont
-        {
+        sealed class LogFont {
             public int lfHeight;
             public int lfWidth;
             public int lfEscapement;
@@ -283,8 +281,7 @@ namespace Lain
 
         #endregion
 
-        internal static class Glyphs
-        {
+        internal static class Glyphs {
             internal const string Add = "\uE710";
             internal const string Edit = "\uE70F";
             internal const string Delete = "\uE74D";
@@ -293,8 +290,16 @@ namespace Lain
             internal const string Key = "\uE8D7";
             internal const string Link = "\uE71B";
             internal const string Lock = "\uE72E";
+            internal const string ShieldLock = "\uF5B4";
+            internal static string VaultLock
+            {
+                get { return IconFamily == "Segoe Fluent Icons" ? ShieldLock : Lock; }
+            }
             internal const string Settings = "\uE713";
             internal const string More = "\uE712";
+            internal const string Display = "\uE7F4";
+            internal const string Sun = "\uE706";
+            internal const string Moon = "\uE708";
             internal const string Search = "\uE721";
             internal const string Cancel = "\uE711";
             internal const string Info = "\uE946";
@@ -314,8 +319,7 @@ namespace Lain
             internal const string Sort = "\uE8CB";
         }
 
-        sealed class MenuGlyph
-        {
+        sealed class MenuGlyph {
             internal readonly string Value;
             internal MenuGlyph(string value) { Value = value; }
         }
@@ -385,11 +389,38 @@ namespace Lain
             return 0.2126 * r + 0.7152 * g + 0.0722 * b;
         }
 
+        internal static double ContrastRatio(Color foreground, Color background)
+        {
+            double a = Luminance(foreground);
+            double b = Luminance(background);
+            return (Math.Max(a, b) + 0.05) / (Math.Min(a, b) + 0.05);
+        }
+
+        // Adjusts a foreground color only as much as needed to meet the requested WCAG contrast
+        // ratio against the active surface. Accent colors are shared by labels, icons and buttons.
+        internal static Color EnsureContrast(Color foreground, Color background, double minimumRatio)
+        {
+            if (ContrastRatio(foreground, background) >= minimumRatio) return foreground;
+
+            Color target = Luminance(background) > 0.5 ? Color.Black : Color.White;
+            float low = 0f;
+            float high = 1f;
+
+            for (int i = 0; i < 24; i++)
+            {
+                float middle = (low + high) / 2f;
+                Color candidate = Blend(foreground, target, middle);
+                if (ContrastRatio(candidate, background) >= minimumRatio) high = middle;
+                else low = middle;
+            }
+
+            return Blend(foreground, target, high);
+        }
+
         internal static Color OnColor(Color color)
         {
-            double luminance = Luminance(color);
-            double whiteContrast = 1.05 / (luminance + 0.05);
-            double blackContrast = (luminance + 0.05) / 0.05;
+            double whiteContrast = ContrastRatio(Color.White, color);
+            double blackContrast = ContrastRatio(Color.Black, color);
             return blackContrast >= whiteContrast ? Color.Black : Color.White;
         }
 
@@ -831,8 +862,7 @@ namespace Lain
         }
     }
 
-    public enum ButtonVariant
-    {
+    public enum ButtonVariant {
         Primary,
         Secondary,
         Subtle,
@@ -841,8 +871,7 @@ namespace Lain
 
     // Rounded, animated button with optional icon glyph.
     [DesignerCategory("Code")]
-    public sealed class ModernButton : Button
-    {
+    public sealed class ModernButton : Button {
         readonly Timer _animation = new Timer { Interval = 15 };
         float _hover;
         bool _over;
@@ -1039,12 +1068,12 @@ namespace Lain
 
     // Label that displays an icon glyph, with an optional hover/active state for clickable icons.
     [DesignerCategory("Code")]
-    public sealed class IconLabel : Label
-    {
+    public sealed class IconLabel : Label {
         string _glyph = string.Empty;
         string _fallback = string.Empty;
         bool _active;
         bool _over;
+        bool _clickable;
 
         public IconLabel()
         {
@@ -1076,7 +1105,21 @@ namespace Lain
             set { _iconSize = value; UpdateText(); }
         }
 
-        public bool Clickable { get; set; }
+        [DefaultValue(false)]
+        public bool Clickable
+        {
+            get { return _clickable; }
+            set
+            {
+                if (_clickable == value) return;
+                _clickable = value;
+                SetStyle(ControlStyles.Selectable, value);
+                TabStop = value;
+                AccessibleRole = value ? AccessibleRole.PushButton : AccessibleRole.Default;
+                Cursor = value ? Cursors.Hand : Cursors.Default;
+                UpdateColor();
+            }
+        }
 
         public bool Active
         {
@@ -1124,23 +1167,61 @@ namespace Lain
             base.OnMouseLeave(e);
         }
 
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            if (_clickable && e.Button == MouseButtons.Left && CanFocus) Focus();
+            base.OnMouseDown(e);
+        }
+
+        protected override void OnGotFocus(EventArgs e)
+        {
+            base.OnGotFocus(e);
+            if (_clickable) Invalidate();
+        }
+
+        protected override void OnLostFocus(EventArgs e)
+        {
+            base.OnLostFocus(e);
+            if (_clickable) Invalidate();
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            if (_clickable && (e.KeyCode == Keys.Enter || e.KeyCode == Keys.Space))
+            {
+                e.Handled = true;
+                e.SuppressKeyPress = true;
+                OnClick(EventArgs.Empty);
+                return;
+            }
+
+            base.OnKeyDown(e);
+        }
+
         protected override void OnPaint(PaintEventArgs e)
         {
             Rectangle r = new Rectangle(Padding.Left, Padding.Top, ClientSize.Width - Padding.Horizontal, ClientSize.Height - Padding.Vertical);
             Fluent.DrawText(e.Graphics, Text, Font, r, Enabled ? ForeColor : Fluent.TextDisabled,
                 Fluent.AlignmentFlags(TextAlign) | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
+
+            if (_clickable && Focused && ShowFocusCues)
+            {
+                Rectangle focus = Rectangle.Inflate(ClientRectangle, -Fluent.Scale(this, 4), -Fluent.Scale(this, 4));
+                if (focus.Width > 0 && focus.Height > 0)
+                    ControlPaint.DrawFocusRectangle(e.Graphics, focus, ForeColor, BackColor);
+            }
         }
     }
 
     // Rounded input container: hosts a borderless TextBox plus optional leading/trailing icons,
     // and highlights with the accent color when focused.
     [DesignerCategory("Code")]
-    public sealed class InputBox : Panel
-    {
+    public sealed class InputBox : Panel {
         Control _leading;
         TextBox _editor;
         readonly List<Control> _trailing = new List<Control>();
         bool _over;
+        bool _hasValidationError;
 
         public InputBox()
         {
@@ -1154,6 +1235,13 @@ namespace Lain
         public Color FillColor { get; set; } = Fluent.Control;
 
         public int Radius { get; set; } = 6;
+
+        internal void SetValidationError(bool value)
+        {
+            if (_hasValidationError == value) return;
+            _hasValidationError = value;
+            Invalidate();
+        }
 
         public TextBox Editor { get { return _editor; } }
 
@@ -1386,9 +1474,11 @@ namespace Lain
                 {
                     g.FillPath(fill, path);
 
-                    Color border = focused
-                        ? Fluent.Blend(Fluent.Border, Fluent.Accent, 0.6f)
-                        : (_over && enabled ? Fluent.BorderStrong : Fluent.Border);
+                    Color border = _hasValidationError
+                        ? Fluent.Danger
+                        : (focused
+                            ? Fluent.Blend(Fluent.Border, Fluent.Accent, 0.6f)
+                            : (_over && enabled ? Fluent.BorderStrong : Fluent.Border));
 
                     using (Pen pen = new Pen(border, borderWidth))
                     {
@@ -1422,8 +1512,7 @@ namespace Lain
 
     // Rounded surface used to group content.
     [DesignerCategory("Code")]
-    public sealed class Card : Panel
-    {
+    public sealed class Card : Panel {
         public Card()
         {
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
@@ -1465,8 +1554,7 @@ namespace Lain
 
     // Dialog footer (command bar) with a subtle top divider.
     [DesignerCategory("Code")]
-    public sealed class FooterPanel : Panel
-    {
+    public sealed class FooterPanel : Panel {
         public FooterPanel()
         {
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
@@ -1483,9 +1571,12 @@ namespace Lain
 
     // Double-buffered list grid with Fluent row visuals: hover tint, rounded accent selection.
     [DesignerCategory("Code")]
-    public sealed class FluentGrid : DataGridView
-    {
+    public sealed class FluentGrid : DataGridView {
         int _hoverRow = -1;
+        int _indicatorColumn = -1;
+        int _starSlot;
+        int _recentSlot;
+        DateTime _recentCutoffUtc;
 
         public FluentGrid()
         {
@@ -1571,7 +1662,10 @@ namespace Lain
             if (selected || hover)
             {
                 int inset = Fluent.Scale(this, 4);
-                RectangleF r = new RectangleF(row.X + inset, row.Y + 2, row.Width - inset * 2 - 1, row.Height - 5);
+                int verticalInset = Fluent.Scale(this, 2);
+                int verticalShrink = Fluent.Scale(this, 5);
+                RectangleF r = new RectangleF(row.X + inset, row.Y + verticalInset,
+                    row.Width - inset * 2 - 1, Math.Max(0, row.Height - verticalShrink));
                 Color fill = selected
                     ? (hover ? Fluent.Blend(Fluent.SelectionColor, Fluent.Accent, 0.08f) : Fluent.SelectionColor)
                     : Fluent.ControlHover;
@@ -1586,7 +1680,7 @@ namespace Lain
 
                 if (selected)
                 {
-                    float barWidth = Fluent.Scale(this, 3);
+                    float barWidth = Fluent.Scale(this, 2);
                     float barHeight = r.Height * 0.5f;
                     RectangleF bar = new RectangleF(r.X + 1, r.Y + (r.Height - barHeight) / 2f, barWidth, barHeight);
                     using (GraphicsPath path = Fluent.RoundedRect(bar, barWidth / 2f))
@@ -1635,24 +1729,59 @@ namespace Lain
                 return;
             }
 
-            if (e.RowIndex >= 0 && e.ColumnIndex == _starColumn && _starSlot > 0)
+            if (e.RowIndex >= 0 && e.ColumnIndex == _indicatorColumn)
             {
                 object tag = Rows[e.RowIndex].Tag;
                 AccountMeta meta = (tag as LainAccount)?.CachedMeta ?? tag as AccountMeta;
-                if (meta != null && meta.Favorite)
+                if (meta != null && meta.Favorite && _starSlot > 0)
                 {
                     // centered in the slot (minus the gap before the title) and on the same line as the title
                     Rectangle star = new Rectangle(r.X - _starSlot, r.Y, _starSlot - Fluent.Scale(this, 4), r.Height);
                     Fluent.DrawText(e.Graphics, StarText, StarFont(style.Font), star, Fluent.Favorite,
                         TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
                 }
+
+                if (meta != null && meta.LastUsed.HasValue && _recentSlot > 0 &&
+                    meta.LastUsed.Value.ToUniversalTime() >= _recentCutoffUtc)
+                {
+                    int dotSize = Math.Max(Fluent.Scale(this, 4), 1);
+                    int slotLeft = r.X - _starSlot - _recentSlot;
+                    Rectangle dot = new Rectangle(
+                        slotLeft + (_recentSlot - dotSize) / 2,
+                        r.Y + (r.Height - dotSize) / 2,
+                        dotSize,
+                        dotSize);
+                    using (SolidBrush brush = new SolidBrush(Fluent.TextSecondary))
+                        e.Graphics.FillEllipse(brush, dot);
+                }
+            }
+
+            if (e.RowIndex >= 0 && e.ColumnIndex == 0)
+            {
+                int badgeSize = Math.Min(Fluent.Scale(this, 22), r.Height);
+                int gap = Fluent.Scale(this, 8);
+                if (badgeSize > 0 && r.Width > badgeSize + gap + Fluent.Scale(this, 20))
+                {
+                    Rectangle badge = new Rectangle(r.X, r.Y + (r.Height - badgeSize) / 2, badgeSize, badgeSize);
+                    using (GraphicsPath path = Fluent.RoundedRect(badge, Fluent.Scale(this, 6)))
+                    using (SolidBrush brush = new SolidBrush(Fluent.ControlHover))
+                    {
+                        e.Graphics.FillPath(brush, path);
+                    }
+
+                    string title = text.Trim();
+                    string monogram = title.Length == 0 ? "?"
+                        : char.IsSurrogatePair(title, 0) ? title.Substring(0, 2) : title.Substring(0, 1);
+                    monogram = monogram.ToUpperInvariant();
+                    Fluent.DrawText(e.Graphics, monogram, style.Font, badge, Fluent.TextSecondary,
+                        TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
+                    r.X += badgeSize + gap;
+                    r.Width -= badgeSize + gap;
+                }
             }
 
             Fluent.DrawText(e.Graphics, text, style.Font, r, color, flags);
         }
-
-        int _starColumn = -1;
-        int _starSlot;
 
         static string StarText { get { return Fluent.HasIcons ? Fluent.Glyphs.StarFill : "\u2605"; } }
 
@@ -1661,16 +1790,23 @@ namespace Lain
             return Fluent.HasIcons ? Fluent.IconFont((float)Math.Round(cellFont.SizeInPoints * 0.85f, 1)) : cellFont;
         }
 
-        // Reserves a slot before the text of a column for favorite stars (row.Tag is the LainAccount).
-        // The slot is part of the cell padding so auto-sizing accounts for it and every title stays aligned.
-        public void SetStarSlot(int columnIndex, bool show, Font cellFont)
+        // Reserves stable slots before account titles for pin and recent-activity indicators.
+        // The slots are part of the cell padding, so every title remains aligned and auto-sizing includes them.
+        public void SetAccountIndicatorSlots(int columnIndex, bool showPinned, DateTime recentCutoffUtc, Font cellFont)
         {
-            _starColumn = columnIndex;
-            _starSlot = show ? Fluent.MeasureText(StarText, StarFont(cellFont), Size.Empty, TextFormatFlags.NoPadding).Width + Fluent.Scale(this, 8) : 0;
+            _indicatorColumn = columnIndex;
+            _starSlot = showPinned
+                ? Fluent.MeasureText(StarText, StarFont(cellFont), Size.Empty, TextFormatFlags.NoPadding).Width + Fluent.Scale(this, 8)
+                : 0;
+            // Reserve the activity slot consistently so a newly used account can show its dot
+            // immediately without rebuilding the list or shifting account titles.
+            _recentSlot = Fluent.Scale(this, 10);
+            _recentCutoffUtc = recentCutoffUtc;
 
             DataGridViewColumn column = Columns[columnIndex];
             Padding basePadding = DefaultCellStyle.Padding;
-            Padding wanted = new Padding(basePadding.Left + _starSlot, basePadding.Top, basePadding.Right, basePadding.Bottom);
+            Padding wanted = new Padding(basePadding.Left + _starSlot + _recentSlot,
+                basePadding.Top, basePadding.Right, basePadding.Bottom);
             if (column.DefaultCellStyle.Padding != wanted)
             {
                 column.DefaultCellStyle = new DataGridViewCellStyle(column.DefaultCellStyle) { Padding = wanted };
@@ -1680,16 +1816,14 @@ namespace Lain
 
     // Column whose cells hold ", "-separated tags and are drawn as rounded pills.
     [DesignerCategory("Code")]
-    public sealed class TagColumn : DataGridViewTextBoxColumn
-    {
+    public sealed class TagColumn : DataGridViewTextBoxColumn {
         public TagColumn()
         {
             CellTemplate = new TagCell();
         }
     }
 
-    public sealed class TagCell : DataGridViewTextBoxCell
-    {
+    public sealed class TagCell : DataGridViewTextBoxCell {
         protected override Size GetPreferredSize(Graphics graphics, DataGridViewCellStyle cellStyle, int rowIndex, Size constraintSize)
         {
             Size size = base.GetPreferredSize(graphics, cellStyle, rowIndex, constraintSize);
@@ -1701,8 +1835,7 @@ namespace Lain
         }
     }
 
-    internal static class TagPills
-    {
+    internal static class TagPills {
         internal const string Separator = ", ";
 
         internal static string Join(IEnumerable<string> tags)
@@ -1802,8 +1935,7 @@ namespace Lain
 
     // Label with grayscale antialiased text.
     [DesignerCategory("Code")]
-    public sealed class FluentLabel : Label
-    {
+    public sealed class FluentLabel : Label {
         public FluentLabel()
         {
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
@@ -1841,7 +1973,6 @@ namespace Lain
 
     // Distinct type kept so the designer files stay stable; uses native ClearType rendering.
     [DesignerCategory("Code")]
-    public sealed class FluentTextBox : TextBox
-    {
+    public sealed class FluentTextBox : TextBox {
     }
 }

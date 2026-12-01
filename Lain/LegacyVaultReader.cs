@@ -3,8 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Text;
 
-namespace Lain
-{
+namespace Lain {
     /*
      * Reads a v1 Lain.data file - a List<LainAccount> written by BinaryFormatter - without using BinaryFormatter.
      *
@@ -13,8 +12,7 @@ namespace Lain
      * result has exactly the expected shape (a list of accounts with string fields) before building accounts.
      * Every length and count is bounds-checked; anything unexpected throws InvalidDataException.
      */
-    internal static class LegacyVaultReader
-    {
+    internal static class LegacyVaultReader {
         const int MaxRecords = 4000000;
         const int MaxArrayLength = 1 << 22;
         const int MaxMembers = 256;
@@ -45,32 +43,27 @@ namespace Lain
         // Binary type of a class member (MS-NRBF BinaryTypeEnum).
         enum BinaryType : byte { Primitive = 0, String = 1, Object = 2, SystemClass = 3, Class = 4, ObjectArray = 5, StringArray = 6, PrimitiveArray = 7 }
 
-        sealed class ClassInfo
-        {
+        sealed class ClassInfo {
             internal string Name;
             internal string[] Members;
             internal BinaryType[] Types;     // null for records without member type information
             internal byte[] PrimitiveTypes;
         }
 
-        sealed class ClassObject
-        {
+        sealed class ClassObject {
             internal ClassInfo Info;
             internal object[] Values;
         }
 
-        sealed class ArrayObject
-        {
+        sealed class ArrayObject {
             internal object[] Items;
         }
 
-        sealed class Reference
-        {
+        sealed class Reference {
             internal int Id;
         }
 
-        sealed class NullRun
-        {
+        sealed class NullRun {
             internal int Count;
         }
 
@@ -78,8 +71,7 @@ namespace Lain
         static readonly object OtherPrimitive = new object();
         static readonly object EndMarker = new object();
 
-        sealed class Parser
-        {
+        sealed class Parser {
             readonly byte[] _b;
             int _pos;
             int _records;

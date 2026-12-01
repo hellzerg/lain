@@ -1,4 +1,10 @@
-# Changelog
+﻿# Changelog
+
+## [4.1] - 2026-12-01
+- New: read-only integrity verification for the active vault and retained encrypted backups.
+- New: browser-export CSV import for Firefox, Chrome and Edge, with duplicate detection and encryption before vault insertion.
+- New: Hardened automatic locking with system-idle detection, Windows session-lock/suspend handling and an optional lock-on-minimize setting.
+- New: UI layouts re-designed for better usability.
 
 ## [4.0] — 2026-11-24
 - New: Major visual overhaul

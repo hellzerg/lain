@@ -6,12 +6,10 @@ using System.IO;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
-namespace Lain
-{
+namespace Lain {
     // Manages FIDO2 security keys: unlock mode, registered keys and the recovery code.
     [DesignerCategory("Code")]
-    public sealed class SecurityKeysForm : Form
-    {
+    public sealed class SecurityKeysForm : Form {
         const int Width96 = 484;
         const string DefaultKeyName = "Security key";
 
@@ -46,6 +44,7 @@ namespace Lain
             ShowIcon = false;
             ShowInTaskbar = false;
             StartPosition = FormStartPosition.CenterParent;
+            DpiChanged += (s, e) => BuildList();
             Text = "Security keys";
 
             Controls.Add(new IconLabel { Glyph = Fluent.Glyphs.Key, IconSize = 18F, Active = true, Location = new Point(24, 18), Size = new Size(36, 36) });
@@ -89,7 +88,12 @@ namespace Lain
             _password = new FluentTextBox { Font = Fluent.Ui(11.5F), Size = new Size(360, 20), UseSystemPasswordChar = true };
             _eye = new IconLabel { Clickable = true, Glyph = Fluent.Glyphs.View, Size = new Size(32, 32) };
             _passwordBox.SetEditor(_password);
+            _password.TabIndex = 0;
+            _password.AccessibleName = "Master password";
             _passwordBox.AddTrailing(_eye);
+            _eye.TabIndex = 1;
+            _eye.AccessibleName = "Show master password";
+            _eye.AccessibleDescription = "Toggle visibility of the master password";
             Fluent.SetPlaceholder(_password, "Needed to confirm changes");
             Fluent.SetEye(_eye, false);
             _eye.Click += (s, e) =>
@@ -97,6 +101,9 @@ namespace Lain
                 _showPassword = !_showPassword;
                 _password.UseSystemPasswordChar = !_showPassword;
                 Fluent.SetEye(_eye, _showPassword);
+                _eye.AccessibleName = _showPassword ? "Hide master password" : "Show master password";
+                _password.Focus();
+                _password.SelectionStart = _password.TextLength;
             };
             _password.TextChanged += (s, e) => { if (!_busy) ShowMessage(string.Empty, Fluent.TextSecondary); };
             Controls.Add(_passwordBox);
@@ -236,11 +243,11 @@ namespace Lain
                     Bounds = new Rectangle(textLeft, Fluent.Scale(this, 24), textWidth, Fluent.Scale(this, 18))
                 });
 
-                IconLabel rename = new IconLabel { Glyph = Fluent.Glyphs.Edit, IconSize = 12F, Clickable = true, BackColor = Fluent.Surface, Enabled = !_busy, Bounds = new Rectangle(width - icon * 2, (rowHeight - icon) / 2, icon, icon) };
+                IconLabel rename = new IconLabel { Glyph = Fluent.Glyphs.Edit, IconSize = 12F, Clickable = true, BackColor = Fluent.Surface, Enabled = !_busy, AccessibleName = "Rename security key " + k.Name, AccessibleDescription = "Rename this registered security key", TabIndex = 1, Bounds = new Rectangle(width - icon * 2, (rowHeight - icon) / 2, icon, icon) };
                 rename.Click += (s, e) => RenameKey(k);
                 row.Controls.Add(rename);
 
-                IconLabel remove = new IconLabel { Glyph = Fluent.Glyphs.Delete, IconSize = 12F, Clickable = true, BackColor = Fluent.Surface, Enabled = !_busy && _keys.Count > 1, Bounds = new Rectangle(width - icon, (rowHeight - icon) / 2, icon, icon) };
+                IconLabel remove = new IconLabel { Glyph = Fluent.Glyphs.Delete, IconSize = 12F, Clickable = true, BackColor = Fluent.Surface, Enabled = !_busy && _keys.Count > 1, AccessibleName = "Remove security key " + k.Name, AccessibleDescription = "Remove this registered security key", TabIndex = 2, Bounds = new Rectangle(width - icon, (rowHeight - icon) / 2, icon, icon) };
                 remove.Click += (s, e) => RemoveKey(k);
                 row.Controls.Add(remove);
 
@@ -259,6 +266,13 @@ namespace Lain
         {
             _message.ForeColor = color;
             _message.Text = text;
+        }
+
+        private void ShowVaultBackupWarning()
+        {
+            string warning = CryLain.TakeVaultBackupWarning();
+            if (!string.IsNullOrEmpty(warning))
+                FluentMessageBox.Show(this, warning, "Vault backup warning", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
 
         private void SetBusy(bool busy, string status = null)
@@ -304,6 +318,23 @@ namespace Lain
                 SetBusy(false, string.Empty);
                 ShowMessage(ex.Cancelled ? "Cancelled." : ex.Message, ex.Cancelled ? Fluent.TextSecondary : Fluent.Danger);
             }
+            catch (VaultRestoreException ex)
+            {
+                SetBusy(false, string.Empty);
+                string details = ex.Message;
+                AggregateException failures = ex.InnerException as AggregateException;
+                if (failures != null)
+                {
+                    int index = 0;
+                    foreach (Exception failure in failures.Flatten().InnerExceptions)
+                    {
+                        details += Environment.NewLine + Environment.NewLine +
+                            (index++ == 0 ? "Vault update failure: " : "Restoration failure: ") + failure.Message;
+                    }
+                }
+                FluentMessageBox.Show(this, details, "Vault recovery required", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                ShowMessage("Vault recovery is required. See the error dialog for the recovery-file location.", Fluent.Danger);
+            }
             catch (Exception ex)
             {
                 SetBusy(false, string.Empty);
@@ -313,6 +344,10 @@ namespace Lain
                     _password.Focus();
                     _password.SelectAll();
                 }
+            }
+            finally
+            {
+                ShowVaultBackupWarning();
             }
             return false;
         }

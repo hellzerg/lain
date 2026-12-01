@@ -6,7 +6,9 @@
 
 **A minimal, local-first password manager for Windows.**
 
-Lain stores your accounts in an encrypted vault beside the application. It does not require a cloud account or a hosted service to create, unlock, or use the vault. You control the application files, the encrypted vault, and your backups.
+Lain stores your accounts in an encrypted vault in a dedicated `Lain` folder beside the application. It does not require a cloud account or a hosted service to create, unlock, or use the vault. You control the application files, the encrypted vault, and your backups.
+
+On first launch after upgrading from a build that used the `Data` folder, Lain moves that folder to `Lain` without rewriting its contents. If both folders contain files, Lain stops rather than merging or overwriting them.
 
 <p align="center">
   <a href="https://github.com/hellzerg/lain/releases/download/4.0/Lain-4.0.exe" target="_blank">
@@ -21,7 +23,9 @@ Lain stores your accounts in an encrypted vault beside the application. It does 
 - Master-password protection with automatic PBKDF2 work-factor upgrades.
 - Optional FIDO2 security keys, with **Either** and **Both** unlock modes.
 - Recovery code support for the second factor in Both mode.
-- Password generator, favorites, tags, search, and account metadata.
+- Password generator, pinned/recent/edited account views, tags, search, and account metadata.
+- Read-only integrity verification for the active vault and retained encrypted backups.
+- Import saved accounts from Firefox, Chrome, and Edge using their password-export CSV files.
 - Ready for Post-Quantum cryptography transition.
 - Automatic locking, configurable clipboard clearing, and optional start-with-Windows behavior.
 - Security report for weak, reused, and old passwords, with an optional online breach check.
@@ -64,82 +68,9 @@ After a successful password-based unlock, older password KDF settings are upgrad
 - **Either, security-key-only unlock:** The password is not available during that login, so the password-slot upgrade is deferred until the next password-based login or a security-key management action that confirms the master password.
 - Existing work factors above 600,000 are preserved rather than downgraded. The recovery-code KDF is separate and is not changed by the master-password KDF upgrade.
 
-## Cryptographic design
-
-### Current vault format: `LAINVLT4`
-
-The current vault uses a versioned data section inside the `LAINBOX1` container. The container has a data section and an optional security-key section; each section retains its own integrity protection.
-
-| Component | Current value | Purpose |
-|---|---|---|
-| Vault data format | `LAINVLT4` | Current data-section version |
-| KDF identifier | `1` — PBKDF2-HMAC-SHA-256 | Password-based key derivation |
-| AEAD identifier | `2` — AES-256-GCM | Authenticated field encryption |
-| KEM identifier | `0` — none | No public-key key-encapsulation mechanism is enabled |
-| Password salt | 16 random bytes | Per-vault password derivation salt |
-| Default PBKDF2 work factor | 600,000 iterations | Current baseline for password-derived protection |
-| File authenticator | HMAC-SHA-256, 32 bytes | Authenticates the complete serialized data section |
-
-Each encrypted account field is independently authenticated with AES-256-GCM. Its Base64 representation contains a field-version byte, a fresh 12-byte nonce, the ciphertext, and a 16-byte authentication tag:
-
-```text
-0x03 | nonce[12] | ciphertext[N] | tag[16]
-```
-
-The field-version byte is included as associated data. Nonces are generated with the Windows cryptographic random-number generator. The 64-byte PBKDF2 output is split into separate AES-256 and HMAC-SHA-256 keys. The HMAC protects the complete serialized data section in addition to the per-field GCM tags.
-
-The security-key section has its own authenticated `LAINKEY2` format. The outer container itself does not replace the integrity checks on either section. Unknown KDF, AEAD, or KEM identifiers are rejected; Lain does not silently fall back to a weaker algorithm when it encounters an unknown suite identifier.
-
-AES-GCM is implemented through Windows CNG because the application targets .NET Framework 4.8, which does not include the newer managed `AesGcm` API. The implementation configures the CNG AES provider for GCM mode and uses a full 128-bit authentication tag.
-
-### Security-key wrapping and recovery
-
-Security-key mode uses a random vault data key and a separate random secret shared by the enrolled security-key configuration. The password slot, key-path slot, recovery slot, and each authenticator's PRF-derived wrapping path protect the material needed to reopen the same vault data key.
-
-New security-key wrapping writes use AES-256-GCM. The versioned wrapping envelope remains able to read older CBC-plus-HMAC wrapped values stored inside a current `LAINKEY2` file. Lain opportunistically re-wraps older values when the corresponding factor is available. WebAuthn PRF outputs are not persisted, so a wrapping value that requires another authenticator can only be upgraded when that authenticator is next used.
-
-A recovery code is generated from 30 random symbols using a Base32-style alphabet and displayed in groups of five. Store it somewhere separate from the computer and vault backup. In Both mode, the recovery code is an alternative second factor used together with the master password; it does not replace the password.
-
-## FIDO2 / WebAuthn security keys
-
-Lain uses the Windows WebAuthn API with the relying-party ID `lain.local` and the WebAuthn `hmac-secret` / PRF extension. Credentials are non-discoverable; their credential IDs and public-key metadata are stored in the authenticated security-key section.
-
-The current build applies a strict policy:
-
-- New registrations advertise **ES256 only** (`alg = -7`), using an EC2 public key (`kty = 2`) on P-256 (`crv = 1`).
-- Registration and assertion request a cross-platform authenticator, intended for roaming security keys rather than Windows Hello platform credentials.
-- User verification is required. A compatible authenticator may require a PIN or biometric check in addition to user presence.
-- Registration validates the RP ID hash, user-presence, user-verification and attested-credential-data flags, credential-ID consistency, COSE key shape, and P-256 public-key validity.
-- The `LAINKEY2` file stores each credential's ES256 public key. Every assertion is checked against the requested credential ID and RP ID, its authenticator data is validated, and its ES256 signature is verified locally before the PRF output is accepted.
-- Malformed authenticator data, unexpected algorithms, invalid public keys, missing public keys, unknown credential IDs, and invalid or oversized signatures fail closed.
-- Lain requests no attestation. It validates the public key and assertions but does not identify or certify the authenticator's manufacturer or model.
-
-**Compatibility:** This build accepts `LAINKEY2` only. `LAINKEY1` files and credentials without stored ES256 public keys are rejected; there is no legacy signature-verification bypass and no automatic `LAINKEY1` migration. If you have a development profile created by an earlier build using `LAINKEY1`, use that earlier build to turn security keys off before configuring keys in this build. Do not manually delete `Lain.keys` or the security-key section of `Lain.vault`.
-
-ES256 is classical elliptic-curve cryptography, not post-quantum cryptography. WebAuthn security-key signatures are therefore not quantum-resistant.
-
-## Password-file parsing and input limits
-
-`LAINKEY2` is treated as untrusted input until its structure and authentication are validated. The parser applies explicit bounds before processing fields:
-
-| Field | Limit |
-|---|---:|
-| Serialized key file | 128 KiB |
-| Enrolled credentials | 32 |
-| Key name | 200 UTF-16 code units / 800 UTF-8 bytes |
-| Credential ID | 1–1,023 bytes |
-| PRF salt | Exactly 32 bytes |
-| P-256 X/Y coordinates | Exactly 32 bytes each |
-| Wrapped slot string | At most 256 canonical Base64 characters |
-| Key-file PBKDF2 counts | 1,000–10,000,000 iterations |
-
-The parser also requires strict UTF-8 and canonical bounded string-length encoding, rejects truncated or trailing data, rejects duplicate credential IDs and control characters in labels, validates P-256 points, validates date values and checks that the password/recovery/key slots are consistent with Either or Both mode. Enrollment and rename operations apply the same label restrictions so the application does not write key files that its own parser would reject.
-
-The structural checks do not replace authentication: the security-key file's HMAC must still verify before a wrapped secret is trusted.
-
 ## Privacy and network behavior
 
-Vault creation, unlocking, editing, and local storage do not require a cloud account or a remote vault service. The encrypted vault resides in the local `Data` directory and remains under the user's control.
+Vault creation, unlocking, editing, and local storage do not require a cloud account or a remote vault service. The encrypted vault resides in the local `Lain` directory and remains under the user's control.
 
 The optional **breach check** is the feature that sends password-derived information to an external service. It uses the Have I Been Pwned Pwned Passwords range API with k-anonymity:
 
@@ -148,7 +79,25 @@ The optional **breach check** is the feature that sends password-derived informa
 3. The service returns a padded set of matching hash suffixes. Lain checks the full suffix locally.
 4. The password and complete SHA-1 hash are not sent by this feature.
 
-The breach check is optional and requires an internet connection. The application also has a user-triggered update check that fetches version information from the Lain GitHub repository and, if the user accepts an update, downloads the release executable. These network features are separate from vault storage and unlock.
+The breach check is optional and requires an internet connection. Update checks fetch `update-manifest.txt` from the Lain GitHub repository. The manifest contains the release version, the fixed release asset name, the SHA-256 digest, and an RSA-3072/SHA-256 signature. Lain verifies the signature against a public key embedded in the application before it offers an update, then verifies the downloaded executable's SHA-256 digest before replacing the running executable. The download URL is derived locally from the signed version and fixed asset name; the manifest cannot direct Lain to an arbitrary host or path. Invalid, missing, or unsigned update metadata fails closed and never installs a file.
+
+## Importing browser accounts
+
+Use **More → Import from browser** in the unlocked vault, then select a CSV export from Firefox, Chrome, or Edge. Lain recognizes the standard browser export columns and encrypts imported account fields before adding them to the vault. Exact URL/username/password duplicates already in the vault are skipped.
+
+Export steps:
+
+- **Firefox:** open `about:logins`, open the menu, and choose **Export Logins**.
+- **Chrome:** open Google Password Manager, go to **Settings**, and choose **Export passwords**.
+- **Edge:** open **Settings → Profiles → Passwords** and choose **Export passwords**.
+
+Browser password exports are plaintext CSV files. Store the file securely and delete it after importing; Lain does not read browser profile databases directly.
+
+Data copied from Lain uses the secure clipboard path: clipboard-history/cloud-sync exclusion formats are set where supported, copied values are automatically cleared after the configured timeout when enabled, and Lain clears its own clipboard content when the vault locks or the application closes. Clipboard cleanup checks the clipboard sequence number so it does not erase content copied by another application afterwards.
+
+## Automatic locking
+
+When automatic locking is enabled, Lain locks after the configured period without system keyboard or mouse input, including while its window remains in the foreground. It also retains a background timeout: if Lain loses focus, it locks after the same interval even when the computer is otherwise active. Lain locks immediately when the Windows session is locked, a remote session disconnects, or the device is suspending. **Lock when Lain is minimized** is an additional optional setting. Clipboard content owned by Lain is cleared whenever the vault locks.
 
 ## Keyboard shortcuts
 
@@ -167,8 +116,3 @@ The breach check is optional and requires an internet connection. The applicatio
 | `Ctrl+R` | Open the account security analysis |
 | `Esc` | Clear the search box, or return focus to the account list when it is empty |
 
-## Downloads, source, and license
-
-- Published binaries: [GitHub Releases](https://github.com/hellzerg/lain/releases)
-- Source repository: [github.com/hellzerg/lain](https://github.com/hellzerg/lain)
-- License: [GNU General Public License v3.0](LICENSE)

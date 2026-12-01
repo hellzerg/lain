@@ -1,15 +1,14 @@
-﻿using Microsoft.Win32;
+using Microsoft.Win32;
 using System;
 using System.Drawing;
 using System.Windows.Forms;
 
-namespace Lain
-{
-    public sealed partial class OptionsForm : Form
-    {
+namespace Lain {
+    public sealed partial class OptionsForm : Form {
         MainForm _main;
         bool _loading;
         ContextMenuStrip _presetMenu;
+        readonly ToolTip _toolTip = new ToolTip();
 
         const string RunRegistryPath = "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run";
 
@@ -24,6 +23,7 @@ namespace Lain
         public OptionsForm(MainForm main)
         {
             InitializeComponent();
+            Disposed += (s, e) => _toolTip.Dispose();
 
             _main = main;
 
@@ -38,6 +38,7 @@ namespace Lain
             Options.ApplyTheme(this);
 
             txtTimer.ShortcutsEnabled = false;
+            txtTimer.Leave += txtTimer_Leave;
             txtClipSeconds.ShortcutsEnabled = false;
             txtMinLength.ShortcutsEnabled = false;
             txtMinPerType.ShortcutsEnabled = false;
@@ -116,7 +117,7 @@ namespace Lain
         {
             FluentMessageBox.Show(this,
                 "Windows couldn't update Lain's startup registration. The saved preference was not changed.\n\n" + error,
-                "Lain", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                "Windows startup setting not updated", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
 
         private void LoadSettings()
@@ -137,6 +138,8 @@ namespace Lain
         {
             chkAlwaysPass.Checked = Options.CurrentOptions.Authorize;
             chkAutoLock.Checked = Options.CurrentOptions.AutoLock;
+            chkLockMinimized.Checked = Options.CurrentOptions.LockWhenMinimized;
+            Options.CurrentOptions.Minutes = Math.Max(1, Math.Min(1440, Options.CurrentOptions.Minutes));
             txtTimer.Text = Options.CurrentOptions.Minutes.ToString();
             chkAutoStart.Checked = Options.CurrentOptions.AutoStart;
             chkHidePass.Checked = Options.CurrentOptions.HidePasswords;
@@ -151,6 +154,8 @@ namespace Lain
             chkMinPerType.Checked = Options.CurrentOptions.EnforceMinPerType;
             txtMinPerType.Text = Options.CurrentOptions.GeneratorMinPerType.ToString();
             txtSymbols.Text = Options.CurrentOptions.GeneratorSymbols;
+            chkExcludeAmbiguous.Checked = Options.CurrentOptions.ExcludeAmbiguousCharacters;
+            _toolTip.SetToolTip(chkExcludeAmbiguous, "Exclude 0, O, o, 1, I and l from generated passwords.");
 
             rSystem.Checked = Options.CurrentOptions.ThemeMode == ThemeMode.System;
             rLight.Checked = Options.CurrentOptions.ThemeMode == ThemeMode.Light;
@@ -313,6 +318,12 @@ namespace Lain
             UpdateTimerState();
         }
 
+        private void chkLockMinimized_CheckedChanged(object sender, EventArgs e)
+        {
+            if (_loading) return;
+            Options.CurrentOptions.LockWhenMinimized = chkLockMinimized.Checked;
+        }
+
         private void checkBox3_CheckedChanged(object sender, EventArgs e)
         {
             if (_loading) return;
@@ -337,7 +348,12 @@ namespace Lain
             if (_loading) return;
             int minutes;
             if (!int.TryParse(txtTimer.Text.Trim(), out minutes) || minutes <= 0) Options.CurrentOptions.Minutes = 1;
-            else Options.CurrentOptions.Minutes = minutes;
+            else Options.CurrentOptions.Minutes = Math.Min(1440, minutes);
+        }
+
+        private void txtTimer_Leave(object sender, EventArgs e)
+        {
+            txtTimer.Text = Options.CurrentOptions.Minutes.ToString();
         }
 
         private void rSmall_CheckedChanged(object sender, EventArgs e)
@@ -418,6 +434,15 @@ namespace Lain
             Options.CurrentOptions.EnforceMinLength = chkMinLength.Checked;
             Options.CurrentOptions.EnforceMinPerType = chkMinPerType.Checked;
             UpdateGeneratorState();
+        }
+
+        private void chkExcludeAmbiguous_CheckedChanged(object sender, EventArgs e)
+        {
+            if (_loading) return;
+
+            bool enabled = chkExcludeAmbiguous.Checked;
+            Options.CurrentOptions.ExcludeAmbiguousCharacters = enabled;
+            RandomPassword.ExcludeAmbiguousCharacters = enabled;
         }
 
         private void txtGenerator_TextChanged(object sender, EventArgs e)

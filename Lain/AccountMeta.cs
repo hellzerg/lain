@@ -1,13 +1,11 @@
+using Newtonsoft.Json;
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using Newtonsoft.Json;
 
-namespace Lain
-{
+namespace Lain {
     // Non-secret account metadata. Stored encrypted (as JSON) in the 6th field of each account.
-    public sealed class AccountMeta
-    {
+    public sealed class AccountMeta {
         internal const int MaxTags = 20;
         internal const int MaxTagLength = 32;
 
@@ -118,6 +116,16 @@ namespace Lain
 
         internal static void Write(VaultKey key, LainAccount account, AccountMeta meta)
         {
+            if (key == null) throw new ArgumentNullException("key");
+            using (VaultKey.Cipher cipher = key.Begin()) Write(cipher, account, meta);
+        }
+
+        internal static void Write(VaultKey.Cipher cipher, LainAccount account, AccountMeta meta)
+        {
+            if (cipher == null) throw new ArgumentNullException("cipher");
+            if (account == null) throw new ArgumentNullException("account");
+            if (meta == null) throw new ArgumentNullException("meta");
+
             meta.Tags = NormalizeTags(meta.Tags);
             string json = JsonConvert.SerializeObject(meta, Formatting.None, new JsonSerializerSettings
             {
@@ -125,7 +133,7 @@ namespace Lain
                 DateTimeZoneHandling = DateTimeZoneHandling.Utc,
                 NullValueHandling = NullValueHandling.Ignore
             });
-            account.SetMeta(key.Encrypt(json), meta);
+            account.SetMeta(cipher.Encrypt(json), meta);
         }
     }
 }

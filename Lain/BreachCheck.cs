@@ -6,12 +6,10 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 
-namespace Lain
-{
+namespace Lain {
     // Have I Been Pwned "Pwned Passwords" lookup using k-anonymity: only the first 5 hex characters of the
     // SHA-1 hash ever leave the machine, and padded responses hide which suffix was of interest.
-    internal static class BreachCheck
-    {
+    internal static class BreachCheck {
         const string RangeUrl = "https://api.pwnedpasswords.com/range/";
 
         internal static string Sha1Hex(string password)
