@@ -1006,19 +1006,7 @@ namespace Lain {
                             string appExtension = Path.GetExtension(appFile);
                             string archiveFile = Path.Combine(appFolder, appName + "_old" + appExtension);
                             tempFile = Path.Combine(appFolder, appName + "_update_" + Guid.NewGuid().ToString("N") + appExtension);
-                            string downloadUri = "https://github.com/hellzerg/lain/releases/download/"
-                                + Uri.EscapeDataString(latestVersionText) + "/Lain-"
-                                + Uri.EscapeDataString(latestVersionText) + ".exe";
-
-                            Task download = client.DownloadFileTaskAsync(downloadUri, tempFile);
-                            Task downloadCompleted = await Task.WhenAny(download, Task.Delay(TimeSpan.FromMinutes(2)));
-                            if (downloadCompleted != download)
-                            {
-                                client.CancelAsync();
-                                try { await download; } catch { }
-                                throw new TimeoutException("The update download timed out.");
-                            }
-                            await download;
+                            await DownloadUpdateAssetAsync(client, latestVersionText, tempFile);
 
                             if (!CanShowUpdateDialog)
                             {
@@ -1058,7 +1046,7 @@ namespace Lain {
                                     if (response.StatusCode == HttpStatusCode.NotFound)
                                     {
                                         errorMessage = string.Format(
-                                            "The version file advertises Lain {0}, but the expected GitHub release asset was not found.\n\nExpected release tag: {0}\nExpected asset: Lain-{0}.exe\n\nPublish that release and ensure the asset name matches exactly.",
+                                            "The release for Lain {0} was found, but neither supported executable asset was available.\n\nTried first: Lain.exe\nFallback: Lain-{0}.exe\nRelease tag: {0}\n\nPublish either asset under that release tag.",
                                             latestVersionText);
                                     }
                                 }
@@ -1089,6 +1077,55 @@ namespace Lain {
                     _isCheckingForUpdate = false;
                 }
             }
+        }
+
+        private static async Task DownloadUpdateAssetAsync(WebClient client, string version, string destinationPath)
+        {
+            string releaseBaseUrl = "https://github.com/hellzerg/lain/releases/download/"
+                + Uri.EscapeDataString(version) + "/";
+            string stableAssetUrl = releaseBaseUrl + "Lain.exe";
+
+            try
+            {
+                await DownloadUpdateFileAsync(client, stableAssetUrl, destinationPath);
+                return;
+            }
+            catch (WebException ex)
+            {
+                if (!IsHttpNotFound(ex)) throw;
+
+                // A missing unversioned asset is expected for older releases. Remove any partial file
+                // before trying the original versioned asset name.
+                TryDeleteUpdateFile(destinationPath);
+                Debug.WriteLine("[Lain.Update] Lain.exe was not present in the release; trying the legacy versioned asset.");
+            }
+
+            string legacyAssetUrl = releaseBaseUrl + "Lain-" + Uri.EscapeDataString(version) + ".exe";
+            await DownloadUpdateFileAsync(client, legacyAssetUrl, destinationPath);
+        }
+
+        private static bool IsHttpNotFound(WebException exception)
+        {
+            HttpWebResponse response = exception == null ? null : exception.Response as HttpWebResponse;
+            if (response == null) return false;
+
+            try { return response.StatusCode == HttpStatusCode.NotFound; }
+            finally { response.Dispose(); }
+        }
+
+        private static async Task DownloadUpdateFileAsync(WebClient client, string downloadUri, string destinationPath)
+        {
+            Task download = client.DownloadFileTaskAsync(downloadUri, destinationPath);
+            Task completed = await Task.WhenAny(download, Task.Delay(TimeSpan.FromMinutes(2)));
+            if (completed != download)
+            {
+                client.CancelAsync();
+                try { await download; } catch { }
+                TryDeleteUpdateFile(destinationPath);
+                throw new TimeoutException("The update download timed out.");
+            }
+
+            await download;
         }
 
         private static void TryDeleteUpdateFile(string path)
@@ -2534,27 +2571,40 @@ namespace Lain {
                     if (IsDisposed || Disposing || _lockPending || Key == null) return;
 
                     if (!FlushPendingSave()) return;
-                    BrowserAccountImportResult result = BrowserAccountImporter.Import(dialog.FileName, Key, Accounts);
-                    if (result.Imported > 0)
+
+                    using (BrowserAccountCsvDocument document = BrowserAccountImporter.ReadCsvDocument(dialog.FileName))
+                    using (BrowserImportPreviewForm preview = new BrowserImportPreviewForm(document, Key, Accounts))
                     {
-                        LoadAccounts(result.LastImported);
-                        if (!Program.SaveSettings()) return;
+                        if (preview.ShowDialog(this) != DialogResult.OK) return;
+                        if (IsDisposed || Disposing || _lockPending || Key == null) return;
+
+                        BrowserAccountColumnMap selectedMap = preview.SelectedMap;
+                        if (selectedMap == null) return;
+
+                        int skippedRows;
+                        List<BrowserAccountRecord> records = BrowserAccountImporter.CreateRecords(document, selectedMap, out skippedRows);
+                        BrowserAccountImportResult result = BrowserAccountImporter.ImportRecords(records, skippedRows, Key, Accounts);
+                        if (result.Imported > 0)
+                        {
+                            LoadAccounts(result.LastImported);
+                            if (!Program.SaveSettings()) return;
+                        }
+
+                        StringBuilder summary = new StringBuilder();
+                        summary.Append(result.Imported == 0
+                            ? "No new accounts were imported."
+                            : string.Format("Imported {0} account{1} into your encrypted vault.",
+                                result.Imported, result.Imported == 1 ? string.Empty : "s"));
+
+                        if (result.Duplicates > 0)
+                            summary.AppendFormat("\nSkipped {0} exact duplicate{1}.", result.Duplicates, result.Duplicates == 1 ? string.Empty : "s");
+                        if (result.Skipped > 0)
+                            summary.AppendFormat("\nSkipped {0} invalid or incomplete row{1}.", result.Skipped, result.Skipped == 1 ? string.Empty : "s");
+
+                        summary.Append("\n\nDelete the plaintext CSV export when you no longer need it.");
+                        FluentMessageBox.Show(this, summary.ToString(), "Browser import complete",
+                            MessageBoxButtons.OK, MessageBoxIcon.Information);
                     }
-
-                    StringBuilder summary = new StringBuilder();
-                    summary.Append(result.Imported == 0
-                        ? "No new accounts were imported."
-                        : string.Format("Imported {0} account{1} into your encrypted vault.",
-                            result.Imported, result.Imported == 1 ? string.Empty : "s"));
-
-                    if (result.Duplicates > 0)
-                        summary.AppendFormat("\nSkipped {0} exact duplicate{1}.", result.Duplicates, result.Duplicates == 1 ? string.Empty : "s");
-                    if (result.Skipped > 0)
-                        summary.AppendFormat("\nSkipped {0} invalid or incomplete row{1}.", result.Skipped, result.Skipped == 1 ? string.Empty : "s");
-
-                    summary.Append("\n\nDelete the plaintext CSV export when you no longer need it.");
-                    FluentMessageBox.Show(this, summary.ToString(), "Browser import complete",
-                        MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
             }
             catch (Exception ex)

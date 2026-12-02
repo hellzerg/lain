@@ -13,6 +13,12 @@ namespace Lain.SecurityTests {
         static int _passed;
         static int _failed;
 
+        sealed class RecordingProgress<T> : IProgress<T>
+        {
+            internal readonly List<T> Values = new List<T>();
+            public void Report(T value) { Values.Add(value); }
+        }
+
         static int Main()
         {
             Run("accept current LAINKEY2 magic", AcceptsCurrentKeyFileMagic);
@@ -74,6 +80,12 @@ namespace Lain.SecurityTests {
             Run("skip incomplete browser CSV rows", SkipsIncompleteBrowserRows);
             Run("reject malformed browser CSV quoting", RejectsMalformedBrowserCsv);
             Run("encrypt imported browser credentials and skip repeat imports", ImportsAndEncryptsBrowserAccounts);
+            Run("preview browser CSV rows and count exact duplicates", PreviewsBrowserCsvAndCountsExactDuplicates);
+            Run("retain filtered duplicate and invalid rows beyond the general preview sample", RetainsFilteredIssueRowsBeyondPreviewSample);
+            Run("reject invalid browser CSV column mapping before import", RejectsInvalidBrowserCsvColumnMapping);
+            Run("find duplicate logins by normalized website and username", FindsDuplicateLogins);
+            Run("report security analysis progress in bounded batches", ReportsSecurityAnalysisProgress);
+            Run("normalize website identifiers for duplicate-login detection", NormalizesDuplicateLoginSites);
             Run("maintain accessible accent contrast in both themes", MaintainsThemeAccentContrast);
             Run("clamp clipboard timeout to safe bounds", ClampsClipboardTimeout);
             Run("retain only the three newest vault backup snapshots", RetainsThreeVaultBackupGenerations);
@@ -673,6 +685,193 @@ namespace Lain.SecurityTests {
                         Equal(1, accounts.Count, "repeat import duplicated the account");
                     }
                 });
+        }
+
+        static void PreviewsBrowserCsvAndCountsExactDuplicates()
+        {
+            WithCsv("name,url,username,password,note\n" +
+                    "GitHub,https://github.com/,octocat,correct-horse,source\n" +
+                    "GitHub,https://github.com/,octocat,correct-horse,repeat\n" +
+                    "Example,https://example.com/,alice,example-secret,test\n" +
+                    "Incomplete,,bob,secret,missing URL\n",
+                path =>
+                {
+                    using (BrowserAccountCsvDocument document = BrowserAccountImporter.ReadCsvDocument(path))
+                    {
+                        BrowserAccountColumnMap map = BrowserAccountImporter.SuggestColumnMap(document.Headers);
+                        byte[] material = new byte[VaultKey.MaterialSize];
+                        using (RandomNumberGenerator rng = RandomNumberGenerator.Create()) rng.GetBytes(material);
+                        try
+                        {
+                            using (VaultKey key = new VaultKey(material))
+                            using (BrowserAccountPreviewResult preview = BrowserAccountImporter.Preview(document, map, key, new List<LainAccount>()))
+                            {
+                                Equal(null, preview.MappingError, "mapping error");
+                                Equal(4, preview.TotalRows, "total rows");
+                                Equal(2, preview.ReadyCount, "ready rows");
+                                Equal(1, preview.DuplicateCount, "duplicate rows");
+                                Equal(1, preview.SkippedCount, "invalid rows");
+                                Equal(4, preview.Rows.Count, "sample row count");
+                                Equal(BrowserAccountPreviewState.Duplicate, preview.Rows[1].State, "duplicate row state");
+                                Equal(BrowserAccountPreviewState.Invalid, preview.Rows[3].State, "invalid row state");
+                            }
+                        }
+                        finally
+                        {
+                            Array.Clear(material, 0, material.Length);
+                        }
+                    }
+                });
+        }
+
+        static void RetainsFilteredIssueRowsBeyondPreviewSample()
+        {
+            StringBuilder csv = new StringBuilder("name,url,username,password,note\n");
+            for (int i = 0; i < BrowserAccountPreviewResult.MaximumPreviewRows; i++)
+            {
+                csv.AppendFormat(System.Globalization.CultureInfo.InvariantCulture,
+                    "Account {0},https://site{0}.example/,user{0},secret{0},note\n", i);
+            }
+            csv.Append("Duplicate,https://site0.example/,user0,secret0,duplicate\n");
+            csv.Append("Invalid,,invalid-user,secret,missing URL\n");
+
+            WithCsv(csv.ToString(), path =>
+            {
+                using (BrowserAccountCsvDocument document = BrowserAccountImporter.ReadCsvDocument(path))
+                {
+                    BrowserAccountColumnMap map = BrowserAccountImporter.SuggestColumnMap(document.Headers);
+                    byte[] material = new byte[VaultKey.MaterialSize];
+                    using (RandomNumberGenerator rng = RandomNumberGenerator.Create()) rng.GetBytes(material);
+                    try
+                    {
+                        using (VaultKey key = new VaultKey(material))
+                        using (BrowserAccountPreviewResult preview = BrowserAccountImporter.Preview(document, map, key, new List<LainAccount>()))
+                        {
+                            Equal(52, preview.TotalRows, "total rows");
+                            Equal(50, preview.ReadyCount, "ready rows");
+                            Equal(1, preview.DuplicateCount, "duplicate rows");
+                            Equal(1, preview.SkippedCount, "invalid rows");
+                            Equal(BrowserAccountPreviewResult.MaximumPreviewRows, preview.Rows.Count, "general preview sample size");
+                            Equal(1, preview.DuplicateRows.Count, "filtered duplicate sample size");
+                            Equal(1, preview.InvalidRows.Count, "filtered invalid sample size");
+                            Equal(52, preview.DuplicateRows[0].RowNumber, "duplicate row number");
+                            Equal(53, preview.InvalidRows[0].RowNumber, "invalid row number");
+                        }
+                    }
+                    finally
+                    {
+                        Array.Clear(material, 0, material.Length);
+                    }
+                }
+            });
+        }
+
+        static void RejectsInvalidBrowserCsvColumnMapping()
+        {
+            WithCsv("url,username,password\nhttps://example.com/,alice,secret\n",
+                path =>
+                {
+                    using (BrowserAccountCsvDocument document = BrowserAccountImporter.ReadCsvDocument(path))
+                    {
+                        BrowserAccountColumnMap map = BrowserAccountImporter.SuggestColumnMap(document.Headers);
+                        map.Username = map.Url;
+                        Contains(BrowserAccountImporter.GetColumnMapError(document, map), "Website URL");
+                        int skipped;
+                        Throws<InvalidDataException>(() => BrowserAccountImporter.CreateRecords(document, map, out skipped));
+                    }
+                });
+        }
+
+        static void FindsDuplicateLogins()
+        {
+            byte[] material = new byte[VaultKey.MaterialSize];
+            using (RandomNumberGenerator rng = RandomNumberGenerator.Create()) rng.GetBytes(material);
+            try
+            {
+                using (VaultKey key = new VaultKey(material))
+                {
+                    List<LainAccount> accounts = new List<LainAccount>();
+                    using (VaultKey.Cipher cipher = key.Begin())
+                    {
+                        accounts.Add(CreateTestAccount(cipher, "Example login", "https://example.com/login", "alice", "first-password"));
+                        accounts.Add(CreateTestAccount(cipher, "Example account", "http://example.com/account", "ALICE", "different-password"));
+                        accounts.Add(CreateTestAccount(cipher, "Other user", "https://example.com/", "bob", "third-password"));
+                    }
+
+                    SecurityReportForm.AnalysisResult result = SecurityReportForm.Analyze(key, accounts.ToArray(), CancellationToken.None);
+                    int duplicateCount = 0;
+                    bool firstAccountReferencesSecond = false;
+                    bool secondAccountReferencesFirst = false;
+                    foreach (SecurityReportForm.Issue issue in result.Issues)
+                    {
+                        if (issue.Kind != SecurityReportForm.IssueKind.DuplicateLogin) continue;
+                        duplicateCount++;
+                        if (issue.Account == "Example login" && issue.Details.IndexOf("Example account", StringComparison.Ordinal) >= 0)
+                            firstAccountReferencesSecond = true;
+                        if (issue.Account == "Example account" && issue.Details.IndexOf("Example login", StringComparison.Ordinal) >= 0)
+                            secondAccountReferencesFirst = true;
+                    }
+
+                    Equal(2, duplicateCount, "duplicate login findings");
+                    True(firstAccountReferencesSecond && secondAccountReferencesFirst, "cached account names were not used in duplicate login details");
+                }
+            }
+            finally
+            {
+                Array.Clear(material, 0, material.Length);
+            }
+        }
+
+        static void ReportsSecurityAnalysisProgress()
+        {
+            byte[] material = new byte[VaultKey.MaterialSize];
+            using (RandomNumberGenerator rng = RandomNumberGenerator.Create()) rng.GetBytes(material);
+            try
+            {
+                using (VaultKey key = new VaultKey(material))
+                {
+                    List<LainAccount> accounts = new List<LainAccount>();
+                    using (VaultKey.Cipher cipher = key.Begin())
+                    {
+                        for (int i = 0; i < 51; i++)
+                        {
+                            accounts.Add(CreateTestAccount(cipher, "Progress account " + i,
+                                "https://progress" + i + ".example.com/", "user" + i, "UniquePassword-" + i));
+                        }
+                    }
+
+                    RecordingProgress<int> progress = new RecordingProgress<int>();
+                    SecurityReportForm.Analyze(key, accounts.ToArray(), CancellationToken.None, progress);
+                    Equal(2, progress.Values.Count, "progress update count");
+                    Equal(50, progress.Values[0], "first progress batch");
+                    Equal(51, progress.Values[1], "final progress batch");
+                }
+            }
+            finally
+            {
+                Array.Clear(material, 0, material.Length);
+            }
+        }
+
+        static LainAccount CreateTestAccount(VaultKey.Cipher cipher, string name, string url, string username, string password)
+        {
+            LainAccount account = new LainAccount(
+                cipher.Encrypt(name),
+                cipher.Encrypt(username),
+                cipher.Encrypt(password),
+                cipher.Encrypt(url),
+                cipher.Encrypt(string.Empty));
+            AccountMeta.Write(cipher, account, AccountMeta.NewNow());
+            return account;
+        }
+
+        static void NormalizesDuplicateLoginSites()
+        {
+            Equal("example.com", SecurityReportForm.NormalizeLoginSite("https://EXAMPLE.com/login?next=1"), "HTTPS host normalization");
+            Equal("example.com", SecurityReportForm.NormalizeLoginSite("http://example.com/account"), "HTTP host normalization");
+            Equal("example.com:8443", SecurityReportForm.NormalizeLoginSite("https://example.com:8443/"), "non-default port normalization");
+            Equal("mail.example.com", SecurityReportForm.NormalizeLoginSite("https://mail.example.com/"), "subdomain separation");
+            Equal(null, SecurityReportForm.NormalizeLoginSite("file:///C:/Windows/win.ini"), "file URL rejection");
         }
 
         static void MaintainsThemeAccentContrast()

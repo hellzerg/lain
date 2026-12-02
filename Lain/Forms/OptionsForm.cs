@@ -1,17 +1,23 @@
 using Microsoft.Win32;
 using System;
 using System.Drawing;
+using System.IO;
+using System.Text;
 using System.Windows.Forms;
+using System.Xml;
 
 namespace Lain {
     public sealed partial class OptionsForm : Form {
         MainForm _main;
         bool _loading;
+        bool _dpiRestartPending;
         ContextMenuStrip _presetMenu;
         readonly ToolTip _toolTip = new ToolTip();
 
         const string RunRegistryPath = "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run";
-
+        const string WinFormsDpiSectionName = "System.Windows.Forms.ApplicationConfigurationSection";
+        const string DpiAwarenessKey = "DpiAwareness";
+        const string DpiAwarenessValue = "PerMonitorV2";
         static readonly string[][] SymbolPresets =
         {
             new[] { "Lain default", RandomPassword.DefaultSymbols },
@@ -35,6 +41,7 @@ namespace Lain {
             Fluent.SetPlaceholder(txtSymbols, "None \u2014 generated passwords won't contain symbols");
 
             LoadSettings();
+            UpdateDpiConfigurationState();
             Options.ApplyTheme(this);
 
             txtTimer.ShortcutsEnabled = false;
@@ -194,6 +201,211 @@ namespace Lain {
                 case 2:
                     rLarge.Checked = true;
                     break;
+            }
+        }
+
+        private static string GetExecutableConfigPath()
+        {
+            return Application.ExecutablePath + ".config";
+        }
+
+        private static XmlDocument LoadExecutableConfig(string configPath)
+        {
+            XmlDocument document = new XmlDocument { XmlResolver = null };
+            if (File.Exists(configPath))
+            {
+                XmlReaderSettings settings = new XmlReaderSettings
+                {
+                    DtdProcessing = DtdProcessing.Prohibit,
+                    XmlResolver = null
+                };
+                using (XmlReader reader = XmlReader.Create(configPath, settings))
+                    document.Load(reader);
+
+                if (document.DocumentElement == null || document.DocumentElement.Name != "configuration")
+                    throw new InvalidDataException("The existing application configuration does not have a valid <configuration> root element.");
+            }
+            else
+            {
+                document.AppendChild(document.CreateXmlDeclaration("1.0", "utf-8", null));
+                XmlElement root = document.CreateElement("configuration");
+                document.AppendChild(root);
+
+                XmlElement startup = document.CreateElement("startup");
+                XmlElement supportedRuntime = document.CreateElement("supportedRuntime");
+                supportedRuntime.SetAttribute("version", "v4.0");
+                supportedRuntime.SetAttribute("sku", ".NETFramework,Version=v4.8");
+                startup.AppendChild(supportedRuntime);
+                root.AppendChild(startup);
+            }
+
+            return document;
+        }
+
+        private static XmlElement FindDpiAwarenessSetting(XmlElement root)
+        {
+            XmlElement section = root.SelectSingleNode(WinFormsDpiSectionName) as XmlElement;
+            if (section == null) return null;
+
+            foreach (XmlNode child in section.ChildNodes)
+            {
+                XmlElement setting = child as XmlElement;
+                XmlAttribute key = setting == null ? null : setting.Attributes["key"];
+                if (setting != null && setting.Name == "add" && key != null
+                    && string.Equals(key.Value, DpiAwarenessKey, StringComparison.OrdinalIgnoreCase))
+                    return setting;
+            }
+
+            return null;
+        }
+
+        private static bool IsEnhancedDpiConfigured(string configPath)
+        {
+            if (!File.Exists(configPath)) return false;
+
+            XmlDocument document = LoadExecutableConfig(configPath);
+            XmlElement setting = FindDpiAwarenessSetting(document.DocumentElement);
+            XmlAttribute value = setting == null ? null : setting.Attributes["value"];
+            return value != null && string.Equals(value.Value, DpiAwarenessValue, StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static void InstallEnhancedDpiConfiguration(string configPath)
+        {
+            bool configurationExists = File.Exists(configPath);
+            XmlDocument document = LoadExecutableConfig(configPath);
+            XmlElement root = document.DocumentElement;
+            XmlElement setting = FindDpiAwarenessSetting(root);
+            if (setting == null)
+            {
+                XmlElement section = root.SelectSingleNode(WinFormsDpiSectionName) as XmlElement;
+                if (section == null)
+                {
+                    section = document.CreateElement(WinFormsDpiSectionName);
+                    root.AppendChild(section);
+                }
+
+                setting = document.CreateElement("add");
+                setting.SetAttribute("key", DpiAwarenessKey);
+                section.AppendChild(setting);
+            }
+            setting.SetAttribute("value", DpiAwarenessValue);
+
+            string temporaryPath = configPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                XmlWriterSettings writerSettings = new XmlWriterSettings
+                {
+                    Encoding = new UTF8Encoding(false),
+                    Indent = true,
+                    NewLineChars = "\r\n",
+                    CloseOutput = false
+                };
+
+                using (FileStream stream = new FileStream(temporaryPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    using (XmlWriter writer = XmlWriter.Create(stream, writerSettings))
+                        document.Save(writer);
+                    stream.Flush(true);
+                }
+
+                if (configurationExists)
+                    File.Replace(temporaryPath, configPath, null);
+                else
+                    File.Move(temporaryPath, configPath);
+            }
+            finally
+            {
+                try { if (File.Exists(temporaryPath)) File.Delete(temporaryPath); }
+                catch (Exception ex) { System.Diagnostics.Debug.WriteLine("[Lain.DPI] Temporary configuration cleanup failed: " + ex.Message); }
+            }
+        }
+
+        private void UpdateDpiConfigurationState()
+        {
+            bool configured = false;
+            bool configurationExists = File.Exists(GetExecutableConfigPath());
+            string error = null;
+            try { configured = IsEnhancedDpiConfigured(GetExecutableConfigPath()); }
+            catch (Exception ex) { error = ex.Message; }
+
+            if (_dpiRestartPending)
+            {
+                btnEnableDpi.Text = "DPI configuration installed - restart Lain";
+                btnEnableDpi.Enabled = false;
+                _toolTip.SetToolTip(btnEnableDpi, "Saved to " + Path.GetFileName(GetExecutableConfigPath()) + ". Restart Lain to apply enhanced per-monitor scaling.");
+            }
+            else if (configured)
+            {
+                btnEnableDpi.Text = "Enhanced DPI rendering enabled";
+                btnEnableDpi.Enabled = false;
+                _toolTip.SetToolTip(btnEnableDpi, "Enhanced per-monitor DPI support is configured for this executable.");
+            }
+            else
+            {
+                btnEnableDpi.Text = error != null ? "Review DPI configuration" : "Enable enhanced DPI rendering";
+                btnEnableDpi.Enabled = true;
+                _toolTip.SetToolTip(btnEnableDpi, error != null
+                    ? "The existing configuration could not be read: " + error
+                    : configurationExists
+                        ? "Adds or updates the DPI setting while preserving the other application settings."
+                        : "Creates the executable's .config file and restarts Lain.");
+            }
+        }
+
+        private void btnEnableDpi_Click(object sender, EventArgs e)
+        {
+            string configPath = GetExecutableConfigPath();
+            try
+            {
+                if (IsEnhancedDpiConfigured(configPath))
+                {
+                    UpdateDpiConfigurationState();
+                    return;
+                }
+            }
+            catch (Exception ex)
+            {
+                FluentMessageBox.Show(this,
+                    "Lain couldn't read its existing application configuration, so it was not changed.\n\n" + ex.Message,
+                    "DPI configuration not changed", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+
+            string action = File.Exists(configPath)
+                ? "Lain will add or update the DPI setting in the existing application configuration while preserving its other settings:"
+                : "Lain will create this file to enable enhanced Windows Forms DPI support:";
+            DialogResult confirmation = FluentMessageBox.Show(this,
+                action + "\n\n" + configPath + "\n\nLain will restart to apply the change.",
+                "Enable enhanced DPI rendering", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
+                "Enable and restart", "Cancel");
+            if (confirmation != DialogResult.Yes) return;
+
+            try
+            {
+                InstallEnhancedDpiConfiguration(configPath);
+            }
+            catch (Exception ex)
+            {
+                FluentMessageBox.Show(this,
+                    "Lain couldn't write the DPI configuration. Existing files were preserved.\n\n" + ex.Message,
+                    "DPI configuration failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                UpdateDpiConfigurationState();
+                return;
+            }
+
+            _dpiRestartPending = true;
+            UpdateDpiConfigurationState();
+            Program.SaveOptionsSettings();
+            try
+            {
+                Program.RestartLain();
+                Application.Restart();
+            }
+            catch (Exception ex)
+            {
+                FluentMessageBox.Show(this,
+                    "The DPI configuration was saved, but Lain couldn't restart automatically. Close and reopen Lain to apply it.\n\n" + ex.Message,
+                    "Restart Lain manually", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         }
 

@@ -14,7 +14,7 @@ namespace Lain {
 
         // Enter current version here
         internal readonly static float Major = 4;
-        internal readonly static float Minor = 2;
+        internal readonly static float Minor = 3;
 
         /* END OF VERSION PROPERTIES */
 

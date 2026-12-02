@@ -80,6 +80,7 @@
             this.lblMinPerType = new Lain.FluentLabel();
             this.lblStartup = new Lain.FluentLabel();
             this.startupCard = new Lain.Card();
+            this.btnEnableDpi = new Lain.ModernButton();
             this.lblGenerator = new Lain.FluentLabel();
             this.generatorCard = new Lain.Card();
             this.lblSymbols = new Lain.FluentLabel();
@@ -366,16 +367,29 @@
             this.lblStartup.Font = Fluent.UiSemibold(10F);
             this.lblStartup.Location = new System.Drawing.Point(459, 362);
             this.lblStartup.Name = "lblStartup";
-            this.lblStartup.Text = "Startup";
+            this.lblStartup.Text = "Startup and display";
             // 
             // startupCard
             // 
             this.startupCard.Controls.Add(this.chkAutoStart);
+            this.startupCard.Controls.Add(this.btnEnableDpi);
             this.startupCard.Location = new System.Drawing.Point(460, 384);
             this.startupCard.Name = "startupCard";
-            this.startupCard.Size = new System.Drawing.Size(400, 56);
+            this.startupCard.Size = new System.Drawing.Size(400, 100);
             this.startupCard.TabIndex = 4;
             // 
+            // btnEnableDpi
+            //
+            this.btnEnableDpi.AccessibleDescription = "Creates or updates the executable configuration to enable enhanced per-monitor DPI support, then restarts Lain.";
+            this.btnEnableDpi.AccessibleName = "Enable enhanced DPI rendering";
+            this.btnEnableDpi.Glyph = Fluent.Glyphs.Display;
+            this.btnEnableDpi.Location = new System.Drawing.Point(16, 54);
+            this.btnEnableDpi.Name = "btnEnableDpi";
+            this.btnEnableDpi.Size = new System.Drawing.Size(368, 36);
+            this.btnEnableDpi.TabIndex = 1;
+            this.btnEnableDpi.Text = "Enable enhanced DPI rendering";
+            this.btnEnableDpi.Click += new System.EventHandler(this.btnEnableDpi_Click);
+            //
             // behaviorCard
             // 
             this.behaviorCard.Controls.Add(this.chkAutoSizeColumns);
@@ -840,6 +854,7 @@
         private Lain.FluentLabel lblSecs;
         private Lain.FluentLabel lblStartup;
         private Lain.Card startupCard;
+        private Lain.ModernButton btnEnableDpi;
         private Lain.FluentLabel lblGenerator;
         private Lain.Card generatorCard;
         private Lain.FluentLabel lblSymbols;

@@ -1,6 +1,8 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
@@ -9,12 +11,12 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace Lain {
-    // Combined vault health check: weak, reused and old passwords, plus an optional online breach check.
+    // Combined vault health check: weak, reused, duplicate logins and old passwords, plus an optional online breach check.
     // Passwords are never displayed or copied; only account titles and descriptions of the problem.
     public sealed partial class SecurityReportForm : Form {
-        enum IssueKind { Breached, Reused, Weak, Old, MissingPassword, MissingUsername }
+        internal enum IssueKind { Breached, Reused, DuplicateLogin, Weak, Old, MissingPassword, MissingUsername }
 
-        sealed class Issue {
+        internal sealed class Issue {
             internal IssueKind Kind;
             internal string Account;
             internal LainAccount Ref;
@@ -25,7 +27,7 @@ namespace Lain {
         const string BreachPrivacyNotice = "Breach check is optional. Only the first 5 characters of each password's SHA-1 hash are sent to " +
                                             "haveibeenpwned.com; your passwords never leave this computer.";
 
-        sealed class AnalysisResult {
+        internal sealed class AnalysisResult {
             internal List<Issue> Issues;
             internal int AccountCount;
             internal int CheckedCount;
@@ -50,6 +52,7 @@ namespace Lain {
         int _accountCount;
         int _checkedCount;
         bool _breachChecked;
+        bool _analysisCompleted;
         bool _closeRequested;
         bool _allowClose;
         LainAccount _pendingEditAccount;
@@ -160,6 +163,7 @@ namespace Lain {
             AddMetric(IssueKind.MissingUsername, "Missing username");
             AddMetric(IssueKind.Weak, "Weak");
             AddMetric(IssueKind.Reused, "Reused");
+            AddMetric(IssueKind.DuplicateLogin, "Duplicate login");
             AddMetric(IssueKind.Old, "Old");
             AddMetric(IssueKind.Breached, "Breached");
             _summaryPanel.BringToFront();
@@ -169,7 +173,7 @@ namespace Lain {
         {
             Card card = new Card
             {
-                Size = new Size(142, 64),
+                Size = new Size(120, 64),
                 Margin = new Padding(0, 0, 10, 0),
                 Padding = new Padding(10, 5, 8, 4),
                 BackColor = Fluent.Surface,
@@ -219,6 +223,7 @@ namespace Lain {
             AddFilterItem("Missing username", IssueKind.MissingUsername);
             AddFilterItem("Weak", IssueKind.Weak);
             AddFilterItem("Reused", IssueKind.Reused);
+            AddFilterItem("Duplicate login", IssueKind.DuplicateLogin);
             AddFilterItem("Old", IssueKind.Old);
             _breachFilterItem = AddFilterItem("Breached", IssueKind.Breached);
             _breachFilterItem.Enabled = false;
@@ -247,7 +252,13 @@ namespace Lain {
             {
                 VaultKey key = MainForm.Key;
                 LainAccount[] accounts = MainForm.Accounts.ToArray();
-                AnalysisResult result = await Task.Run(() => Analyze(key, accounts, cancellation.Token), cancellation.Token);
+                IProgress<int> progress = new Progress<int>(processed =>
+                {
+                    if (!IsDisposed && !_closeRequested && !_analysisCompleted)
+                        lblStatus.Text = string.Format("Analyzing passwords…  {0:N0} of {1:N0} accounts", processed, accounts.Length);
+                });
+                AnalysisResult result = await Task.Run(() => Analyze(key, accounts, cancellation.Token, progress), cancellation.Token);
+                _analysisCompleted = true;
                 if (IsDisposed || _closeRequested) return;
 
                 _issues.AddRange(result.Issues);
@@ -264,6 +275,7 @@ namespace Lain {
             }
             catch (OperationCanceledException)
             {
+                _analysisCompleted = true;
                 if (!IsDisposed && !_closeRequested)
                 {
                     lblStatus.Text = "Security analysis cancelled.";
@@ -272,6 +284,7 @@ namespace Lain {
             }
             catch (Exception ex)
             {
+                _analysisCompleted = true;
                 if (!IsDisposed && !_closeRequested)
                 {
                     lblStatus.Text = "The security analysis failed: " + ex.Message;
@@ -293,12 +306,20 @@ namespace Lain {
             }
         }
 
-        private static AnalysisResult Analyze(VaultKey key, LainAccount[] accounts, CancellationToken cancellationToken)
+        internal static AnalysisResult Analyze(VaultKey key, LainAccount[] accounts, CancellationToken cancellationToken)
+        {
+            return Analyze(key, accounts, cancellationToken, null);
+        }
+
+        internal static AnalysisResult Analyze(VaultKey key, LainAccount[] accounts, CancellationToken cancellationToken, IProgress<int> progress)
         {
             DateTime now = DateTime.UtcNow;
             Dictionary<string, List<LainAccount>> byPasswordFingerprint = new Dictionary<string, List<LainAccount>>(StringComparer.Ordinal);
+            Dictionary<string, List<LainAccount>> byLoginFingerprint = new Dictionary<string, List<LainAccount>>(StringComparer.Ordinal);
+            Dictionary<LainAccount, string> accountNames = new Dictionary<LainAccount, string>();
             AnalysisResult result = new AnalysisResult { Issues = new List<Issue>(), AccountCount = accounts.Length, CheckedCount = 0 };
             byte[] comparisonKey = new byte[32];
+            int processedAccounts = 0;
 
             try
             {
@@ -311,9 +332,23 @@ namespace Lain {
                     {
                         cancellationToken.ThrowIfCancellationRequested();
                         string title = c.Decrypt(account.Name());
+                        accountNames[account] = title;
                         string email = c.Decrypt(account.Email());
                         string password = c.Decrypt(account.Password());
+                        string url = c.Decrypt(account.Link());
                         bool hasPassword = !string.IsNullOrEmpty(password);
+
+                        if (!string.IsNullOrWhiteSpace(email))
+                        {
+                            string loginFingerprint = LoginFingerprint(fingerprint, url, email);
+                            if (loginFingerprint != null)
+                            {
+                                List<LainAccount> sameLogin;
+                                if (!byLoginFingerprint.TryGetValue(loginFingerprint, out sameLogin))
+                                    byLoginFingerprint[loginFingerprint] = sameLogin = new List<LainAccount>();
+                                sameLogin.Add(account);
+                            }
+                        }
 
                         if (!hasPassword)
                         {
@@ -337,7 +372,11 @@ namespace Lain {
                             });
                         }
 
-                        if (!hasPassword) continue;
+                        if (!hasPassword)
+                        {
+                            ReportAnalysisProgress(progress, ++processedAccounts, accounts.Length);
+                            continue;
+                        }
                         result.CheckedCount++;
 
                         StrengthResult strength = PasswordStrength.Evaluate(password, title, email);
@@ -380,6 +419,8 @@ namespace Lain {
                         {
                             result.Issues.Add(new Issue { Kind = IssueKind.Old, Account = title, Ref = account, Details = "Not changed for " + Age(now - changed.Value) });
                         }
+
+                        ReportAnalysisProgress(progress, ++processedAccounts, accounts.Length);
                     }
                 }
 
@@ -390,18 +431,54 @@ namespace Lain {
                     foreach (LainAccount account in same)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
-                        string others = string.Join(", ", same.Where(a => a != account).Select(a => a.PlainName(key)));
-                        result.Issues.Add(new Issue { Kind = IssueKind.Reused, Account = account.PlainName(key), Ref = account, Details = "Same password as " + others });
+                        string others = DescribeOtherAccounts(same, account, accountNames);
+                        result.Issues.Add(new Issue { Kind = IssueKind.Reused, Account = accountNames[account], Ref = account, Details = "Same password as " + others });
                     }
                 }
 
+                foreach (List<LainAccount> same in byLoginFingerprint.Values)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (same.Count < 2) continue;
+                    foreach (LainAccount account in same)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        string others = DescribeOtherAccounts(same, account, accountNames);
+                        result.Issues.Add(new Issue
+                        {
+                            Kind = IssueKind.DuplicateLogin,
+                            Account = accountNames[account],
+                            Ref = account,
+                            Details = "Same website and username as " + others
+                        });
+                    }
+                }
+
+                if (accounts.Length == 0 && progress != null) progress.Report(0);
+                result.Issues.Sort(CompareIssues);
                 return result;
             }
             finally
             {
                 byPasswordFingerprint.Clear();
+                byLoginFingerprint.Clear();
+                accountNames.Clear();
                 Array.Clear(comparisonKey, 0, comparisonKey.Length);
             }
+        }
+
+        private static void ReportAnalysisProgress(IProgress<int> progress, int processed, int total)
+        {
+            if (progress != null && (processed % 50 == 0 || processed == total))
+                progress.Report(processed);
+        }
+
+        private static int CompareIssues(Issue left, Issue right)
+        {
+            int kindComparison = left.Kind.CompareTo(right.Kind);
+            return kindComparison != 0
+                ? kindComparison
+                : StringComparer.CurrentCultureIgnoreCase.Compare(left.Account, right.Account);
         }
 
         private void ClearSensitiveReportData()
@@ -414,13 +491,8 @@ namespace Lain {
             }
             _issues.Clear();
 
-            foreach (DataGridViewRow row in grid.Rows)
-            {
-                foreach (DataGridViewCell cell in row.Cells)
-                {
-                    if (cell.Value is string) cell.Value = string.Empty;
-                }
-            }
+            // The grid contains account names and finding descriptions, never passwords.
+            // Clearing the row collection releases those references without per-cell UI work.
             grid.Rows.Clear();
             lblEmpty.Text = string.Empty;
             lblStatus.Text = string.Empty;
@@ -453,6 +525,79 @@ namespace Lain {
         }
 
 
+        private static string DescribeOtherAccounts(List<LainAccount> group, LainAccount account, IDictionary<LainAccount, string> accountNames)
+        {
+            List<string> names = group.Where(a => !ReferenceEquals(a, account)).Take(3).Select(a => accountNames[a]).ToList();
+            string summary = string.Join(", ", names);
+            int remaining = group.Count - names.Count - 1;
+            if (remaining > 0)
+                summary += string.Format(CultureInfo.CurrentCulture, ", and {0} more", remaining);
+            return summary;
+        }
+
+        internal static string NormalizeLoginSite(string url)
+        {
+            if (string.IsNullOrWhiteSpace(url)) return null;
+
+            Uri uri;
+            string candidate = url.Trim();
+            if (!Uri.TryCreate(candidate, UriKind.Absolute, out uri) ||
+                (!string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) &&
+                 !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)))
+            {
+                if (candidate.IndexOf("://", StringComparison.Ordinal) >= 0 ||
+                    !Uri.TryCreate("https://" + candidate, UriKind.Absolute, out uri))
+                    return null;
+            }
+
+            if ((!string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) &&
+                 !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)) ||
+                string.IsNullOrEmpty(uri.Host))
+                return null;
+
+            string host;
+            try { host = uri.IdnHost.ToLowerInvariant(); }
+            catch (UriFormatException) { return null; }
+
+            if (!uri.IsDefaultPort) host += ":" + uri.Port.ToString(CultureInfo.InvariantCulture);
+            return host;
+        }
+
+        private static string LoginFingerprint(HMACSHA256 hmac, string url, string username)
+        {
+            string site = NormalizeLoginSite(url);
+            if (site == null || string.IsNullOrWhiteSpace(username)) return null;
+
+            byte[] siteBytes = Encoding.UTF8.GetBytes(site);
+            byte[] usernameBytes = Encoding.UTF8.GetBytes(username.Trim().ToUpperInvariant());
+            byte[] payload = null;
+            byte[] digest = null;
+            try
+            {
+                using (MemoryStream stream = new MemoryStream())
+                using (BinaryWriter writer = new BinaryWriter(stream, Encoding.UTF8, true))
+                {
+                    writer.Write(0x4C41494E); // Domain separation: "LAIN" login identity.
+                    writer.Write(siteBytes.Length);
+                    writer.Write(siteBytes);
+                    writer.Write(usernameBytes.Length);
+                    writer.Write(usernameBytes);
+                    writer.Flush();
+                    payload = stream.ToArray();
+                }
+
+                digest = hmac.ComputeHash(payload);
+                return Convert.ToBase64String(digest);
+            }
+            finally
+            {
+                Array.Clear(siteBytes, 0, siteBytes.Length);
+                Array.Clear(usernameBytes, 0, usernameBytes.Length);
+                if (payload != null) Array.Clear(payload, 0, payload.Length);
+                if (digest != null) Array.Clear(digest, 0, digest.Length);
+            }
+        }
+
         private static string Age(TimeSpan span)
         {
             int months = (int)(span.TotalDays / 30.44);
@@ -466,10 +611,12 @@ namespace Lain {
             {
                 case IssueKind.Breached: return "Breached";
                 case IssueKind.Reused: return "Reused";
+                case IssueKind.DuplicateLogin: return "Duplicate login";
                 case IssueKind.Weak: return "Weak";
                 case IssueKind.Old: return "Old";
                 case IssueKind.MissingPassword: return "Missing password";
-                default: return "Missing username";
+                case IssueKind.MissingUsername: return "Missing username";
+                default: return "Duplicate login";
             }
         }
 
@@ -479,6 +626,7 @@ namespace Lain {
             {
                 case IssueKind.Breached: return Fluent.Danger;
                 case IssueKind.Reused: return Fluent.Caution;
+                case IssueKind.DuplicateLogin: return Fluent.Caution;
                 case IssueKind.Weak: return Fluent.Warning;
                 case IssueKind.MissingPassword: return Fluent.Danger;
                 case IssueKind.MissingUsername: return Fluent.Warning;
@@ -512,23 +660,27 @@ namespace Lain {
                 SelectionForeColor = Fluent.Text
             };
 
+            List<Issue> visibleIssues = _filterKind.HasValue
+                ? _issues.Where(issue => issue.Kind == _filterKind.Value).ToList()
+                : _issues;
+            DataGridViewRow[] rows = new DataGridViewRow[visibleIssues.Count];
+            for (int i = 0; i < visibleIssues.Count; i++)
+            {
+                Issue issue = visibleIssues[i];
+                DataGridViewRow row = new DataGridViewRow();
+                row.CreateCells(grid, KindText(issue.Kind), issue.Account, issue.Details);
+                row.Tag = issue.Ref;
+                row.Cells[0].Style = issueStyles[issue.Kind];
+                row.Cells[2].ToolTipText = issue.Details;
+                row.Cells[2].Style = detailsStyle;
+                rows[i] = row;
+            }
+
             grid.SuspendLayout();
             try
             {
                 grid.Rows.Clear();
-                IEnumerable<Issue> visibleIssues = _issues;
-                if (_filterKind.HasValue)
-                    visibleIssues = visibleIssues.Where(issue => issue.Kind == _filterKind.Value);
-
-                foreach (Issue issue in visibleIssues.OrderBy(i => i.Kind).ThenBy(i => i.Account, StringComparer.CurrentCultureIgnoreCase))
-                {
-                    int index = grid.Rows.Add(KindText(issue.Kind), issue.Account, issue.Details);
-                    DataGridViewRow row = grid.Rows[index];
-                    row.Tag = issue.Ref;
-                    row.Cells[0].Style = issueStyles[issue.Kind];
-                    row.Cells[2].ToolTipText = issue.Details;
-                    row.Cells[2].Style = detailsStyle;
-                }
+                if (rows.Length > 0) grid.Rows.AddRange(rows);
             }
             finally
             {
@@ -619,11 +771,11 @@ namespace Lain {
             StringBuilder sb = new StringBuilder();
             sb.AppendLine("Lain security report \u2014 " + DateTime.Now.ToString("g"));
             sb.AppendLine(lblSubtitle.Text);
-            foreach (IGrouping<IssueKind, Issue> group in _issues.OrderBy(i => i.Kind).GroupBy(i => i.Kind))
+            foreach (IGrouping<IssueKind, Issue> group in _issues.GroupBy(i => i.Kind))
             {
                 sb.AppendLine();
                 sb.AppendLine(KindText(group.Key) + " (" + group.Count() + ")");
-                foreach (Issue issue in group.OrderBy(i => i.Account, StringComparer.CurrentCultureIgnoreCase))
+                foreach (Issue issue in group)
                 {
                     sb.AppendLine("  " + issue.Account + ": " + issue.Details);
                 }
@@ -679,6 +831,58 @@ namespace Lain {
             }
         }
 
+        private static List<Issue> BuildBreachIssues(VaultKey key, BreachCandidates candidates, Dictionary<string, int> counts, CancellationToken cancellationToken)
+        {
+            List<Issue> issues = new List<Issue>();
+            using (VaultKey.Cipher cipher = key.Begin())
+            {
+                foreach (KeyValuePair<string, int> pair in counts)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (pair.Value <= 0) continue;
+
+                    List<LainAccount> matchingAccounts;
+                    if (!candidates.AccountsByHash.TryGetValue(pair.Key, out matchingAccounts)) continue;
+
+                    foreach (LainAccount account in matchingAccounts)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        issues.Add(new Issue
+                        {
+                            Kind = IssueKind.Breached,
+                            Account = cipher.Decrypt(account.Name()),
+                            Ref = account,
+                            Details = string.Format("Seen {0:N0} time{1} in data breaches \u2014 change it now", pair.Value, pair.Value == 1 ? "" : "s")
+                        });
+                    }
+                }
+            }
+
+            issues.Sort(CompareIssues);
+            return issues;
+        }
+
+        private void MergeSortedIssues(List<Issue> additions)
+        {
+            if (additions == null || additions.Count == 0) return;
+
+            List<Issue> merged = new List<Issue>(_issues.Count + additions.Count);
+            int currentIndex = 0;
+            int additionIndex = 0;
+            while (currentIndex < _issues.Count && additionIndex < additions.Count)
+            {
+                if (CompareIssues(_issues[currentIndex], additions[additionIndex]) <= 0)
+                    merged.Add(_issues[currentIndex++]);
+                else
+                    merged.Add(additions[additionIndex++]);
+            }
+            while (currentIndex < _issues.Count) merged.Add(_issues[currentIndex++]);
+            while (additionIndex < additions.Count) merged.Add(additions[additionIndex++]);
+
+            _issues.Clear();
+            _issues.AddRange(merged);
+        }
+
         private async void btnBreach_Click(object sender, EventArgs e)
         {
             if (_breachCancel != null)
@@ -728,23 +932,13 @@ namespace Lain {
                     BreachCheck.Check(candidates.Hashes, cancel.Token, (done, total) => progress.Report(new[] { done, total })), cancel.Token);
                 if (IsDisposed || _closeRequested) return;
 
+                List<Issue> breachIssues = await Task.Run(
+                    () => BuildBreachIssues(key, candidates, counts, cancel.Token), cancel.Token);
+                if (IsDisposed || _closeRequested) return;
+
                 _issues.RemoveAll(i => i.Kind == IssueKind.Breached);
-                int breached = 0;
-                foreach (KeyValuePair<string, int> pair in counts)
-                {
-                    if (pair.Value <= 0) continue;
-                    foreach (LainAccount account in candidates.AccountsByHash[pair.Key])
-                    {
-                        breached++;
-                        _issues.Add(new Issue
-                        {
-                            Kind = IssueKind.Breached,
-                            Account = account.PlainName(key),
-                            Ref = account,
-                            Details = string.Format("Seen {0:N0} time{1} in data breaches \u2014 change it now", pair.Value, pair.Value == 1 ? "" : "s")
-                        });
-                    }
-                }
+                MergeSortedIssues(breachIssues);
+                int breached = breachIssues.Count;
                 _breachChecked = true;
                 _breachFilterItem.Enabled = true;
                 Render(null);

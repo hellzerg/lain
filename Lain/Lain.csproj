@@ -63,6 +63,7 @@
     <Compile Include="Forms\AboutForm.Designer.cs">
       <DependentUpon>AboutForm.cs</DependentUpon>
     </Compile>
+    <Compile Include="Forms\BrowserImportPreviewForm.cs" />
     <Compile Include="Controls\Fluent.cs" />
     <Compile Include="Controls\MoonCheck.cs" />
     <Compile Include="Controls\MoonMenuRenderer.cs" />
