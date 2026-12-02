@@ -1,9 +1,9 @@
 ﻿# Changelog
 
 ## [4.3] - 2026-12-02
-New: Completely redesigned the browser import form.
-New: Enable DPI scaling module in options.
-Improved: Visual polishing.
+- New: Completely redesigned the browser import form.
+- New: Enable DPI scaling module in options.
+- Improved: Visual polishing.
 
 ## [4.2] - 2026-12-01
 - Improved: Performance when vault contains thousands of accounts.
