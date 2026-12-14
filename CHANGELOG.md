@@ -1,5 +1,9 @@
 ﻿# Changelog
 
+## [4.4] - 2026-12-14
+- Improved: Overall performance increased
+- Fixed: GDI and cache issues
+
 ## [4.3] - 2026-12-02
 - New: Completely redesigned the browser import form.
 - New: Enable DPI scaling module in options.

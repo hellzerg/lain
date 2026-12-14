@@ -596,6 +596,7 @@ namespace Lain {
 
                 // The vault commit succeeded; atomically publish the already-built candidate collection.
                 MainForm.Accounts = candidateAccounts;
+                MainForm.InvalidateTagCache();
                 if (editing) _existing.Forget();
                 MainForm.NotifyVaultSaved();
 

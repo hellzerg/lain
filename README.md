@@ -11,7 +11,7 @@ Lain stores your accounts in an encrypted vault in a dedicated `Lain` folder bes
 On first launch after upgrading from a build that used the `Data` folder, Lain moves that folder to `Lain` without rewriting its contents. If both folders contain files, Lain stops rather than merging or overwriting them.
 
 <p align="center">
-  <a href="https://github.com/hellzerg/lain/releases/download/4.0/Lain-4.0.exe" target="_blank">
+  <a href="https://github.com/hellzerg/lain/releases/download/4.4/Lain.exe" target="_blank">
     <img src="download-button.png" alt="Download Lain from GitHub Releases" width="256" />
   </a>
 </p>

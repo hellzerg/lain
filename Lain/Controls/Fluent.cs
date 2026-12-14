@@ -5,6 +5,7 @@ using System.ComponentModel;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Text;
+using System.Globalization;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -144,6 +145,79 @@ namespace Lain {
         internal static Color MenuItemHover { get { return ControlHover; } }
         internal static Color MenuItemHoverBorder { get { return Border; } }
 
+        struct FontKey : IEquatable<FontKey>
+        {
+            readonly string _kind;
+            readonly float _points;
+
+            internal FontKey(string kind, float points)
+            {
+                _kind = kind;
+                _points = points;
+            }
+
+            public bool Equals(FontKey other)
+            {
+                return string.Equals(_kind, other._kind, StringComparison.Ordinal) && _points.Equals(other._points);
+            }
+
+            public override bool Equals(object obj)
+            {
+                return obj is FontKey && Equals((FontKey)obj);
+            }
+
+            public override int GetHashCode()
+            {
+                unchecked
+                {
+                    return ((_kind == null ? 0 : StringComparer.Ordinal.GetHashCode(_kind)) * 397) ^ _points.GetHashCode();
+                }
+            }
+        }
+
+        static readonly object CacheSync = new object();
+        static readonly Dictionary<FontKey, Font> FontCache = new Dictionary<FontKey, Font>();
+        static readonly Dictionary<string, Bitmap> GlyphImageCache = new Dictionary<string, Bitmap>(StringComparer.Ordinal);
+        static HashSet<string> _installedFamilies;
+        static bool _installedFamiliesLoaded;
+
+        static Fluent()
+        {
+            Application.ApplicationExit += DisposeCaches;
+            AppDomain.CurrentDomain.ProcessExit += DisposeCaches;
+        }
+
+        static void DisposeCaches(object sender, EventArgs e)
+        {
+            lock (CacheSync)
+            {
+                foreach (Bitmap image in GlyphImageCache.Values) image.Dispose();
+                GlyphImageCache.Clear();
+
+                foreach (Font font in FontCache.Values) font.Dispose();
+                FontCache.Clear();
+            }
+        }
+
+        static Font GetCachedFont(FontKey key, Func<Font> create)
+        {
+            lock (CacheSync)
+            {
+                Font font;
+                if (!FontCache.TryGetValue(key, out font))
+                {
+                    font = create();
+                    FontCache.Add(key, font);
+                }
+                return font;
+            }
+        }
+
+        static FontKey FontCacheKey(string kind, float points)
+        {
+            return new FontKey(kind, points);
+        }
+
         // Windows 11 ships Segoe UI Variable (optical sizes, hinted for ClearType); Windows 10 falls back to Segoe UI.
         // GDI+ truncates family names to 31 chars, hence "Display Semib".
         internal static readonly string UiFont = ResolveFamily("Segoe UI Variable Text", "Segoe UI");
@@ -151,23 +225,34 @@ namespace Lain {
         internal static readonly string DisplayFont = ResolveFamily("Segoe UI Variable Display Semib", "Segoe UI Semibold");
         internal static readonly string MonoFont = ResolveFamily("Cascadia Mono SemiLight", "Cascadia Mono", "Consolas");
 
-        static HashSet<string> _installedFamilies;
-
-        static string ResolveFamily(params string[] candidates)
+        static void EnsureInstalledFamilies()
         {
-            if (_installedFamilies == null)
+            lock (CacheSync)
             {
+                if (_installedFamiliesLoaded) return;
+                _installedFamiliesLoaded = true;
                 _installedFamilies = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
                 try
                 {
                     using (InstalledFontCollection fonts = new InstalledFontCollection())
                     {
-                        foreach (FontFamily f in fonts.Families) _installedFamilies.Add(f.Name);
+                        FontFamily[] families = fonts.Families;
+                        foreach (FontFamily family in families)
+                        {
+                            if (family == null) continue;
+                            try { _installedFamilies.Add(family.Name); }
+                            finally { family.Dispose(); }
+                        }
                     }
                 }
                 catch { }
             }
+        }
 
+        static string ResolveFamily(params string[] candidates)
+        {
+            EnsureInstalledFamilies();
             foreach (string name in candidates)
             {
                 if (_installedFamilies.Contains(name)) return name;
@@ -196,25 +281,44 @@ namespace Lain {
 
         internal static Font Ui(float points)
         {
-            using (Font regular = new Font(UiFont, points))
+            return GetCachedFont(FontCacheKey("ui", points), () =>
             {
-                try
+                using (Font regular = new Font(UiFont, points))
                 {
-                    LogFont logFont = new LogFont();
-                    regular.ToLogFont(logFont);
-                    logFont.lfWeight = 500;
-                    return Font.FromLogFont(logFont);
+                    try
+                    {
+                        LogFont logFont = new LogFont();
+                        regular.ToLogFont(logFont);
+                        logFont.lfWeight = 500;
+                        return Font.FromLogFont(logFont);
+                    }
+                    catch
+                    {
+                        return new Font(UiFontSemibold, points);
+                    }
                 }
-                catch
-                {
-                    return new Font(UiFontSemibold, points);
-                }
-            }
+            });
         }
 
-        internal static Font UiSemibold(float points) { return new Font(UiFontSemibold, points); }
-        internal static Font Display(float points) { return new Font(DisplayFont, points); }
-        internal static Font Mono(float points) { return new Font(MonoFont, points); }
+        internal static Font UiSemibold(float points)
+        {
+            return GetCachedFont(FontCacheKey("ui-semibold", points), () => new Font(UiFontSemibold, points));
+        }
+
+        internal static Font UiBold(float points)
+        {
+            return GetCachedFont(FontCacheKey("ui-bold", points), () => new Font("Segoe UI Semibold", points, FontStyle.Bold, GraphicsUnit.Point));
+        }
+
+        internal static Font Display(float points)
+        {
+            return GetCachedFont(FontCacheKey("display", points), () => new Font(DisplayFont, points));
+        }
+
+        internal static Font Mono(float points)
+        {
+            return GetCachedFont(FontCacheKey("mono", points), () => new Font(MonoFont, points));
+        }
 
         #region Text
 
@@ -333,20 +437,10 @@ namespace Lain {
             {
                 if (_iconFamily == null)
                 {
-                    try
-                    {
-                        using (InstalledFontCollection fonts = new InstalledFontCollection())
-                        {
-                            List<string> names = fonts.Families.Select(f => f.Name).ToList();
-                            if (names.Contains("Segoe Fluent Icons")) _iconFamily = "Segoe Fluent Icons";
-                            else if (names.Contains("Segoe MDL2 Assets")) _iconFamily = "Segoe MDL2 Assets";
-                            else _iconFamily = string.Empty;
-                        }
-                    }
-                    catch
-                    {
-                        _iconFamily = string.Empty;
-                    }
+                    EnsureInstalledFamilies();
+                    if (_installedFamilies.Contains("Segoe Fluent Icons")) _iconFamily = "Segoe Fluent Icons";
+                    else if (_installedFamilies.Contains("Segoe MDL2 Assets")) _iconFamily = "Segoe MDL2 Assets";
+                    else _iconFamily = string.Empty;
                 }
                 return _iconFamily;
             }
@@ -354,16 +448,10 @@ namespace Lain {
 
         internal static bool HasIcons { get { return IconFamily.Length > 0; } }
 
-        static readonly Dictionary<float, Font> _iconFonts = new Dictionary<float, Font>();
         internal static Font IconFont(float points)
         {
-            Font f;
-            if (!_iconFonts.TryGetValue(points, out f))
-            {
-                f = new Font(HasIcons ? IconFamily : UiFont, points, FontStyle.Regular, GraphicsUnit.Point);
-                _iconFonts[points] = f;
-            }
-            return f;
+            return GetCachedFont(FontCacheKey("icon", points), () =>
+                new Font(HasIcons ? IconFamily : UiFont, points, FontStyle.Regular, GraphicsUnit.Point));
         }
 
         internal static Color Blend(Color from, Color to, float amount)
@@ -533,34 +621,55 @@ namespace Lain {
         // so every icon sits optically centered in its square.
         internal static Bitmap GlyphImage(string glyph, Color color, int size)
         {
-            Bitmap bmp = new Bitmap(size, size);
-            if (!HasIcons) return bmp;
+            glyph = glyph ?? string.Empty;
+            string key = glyph + "|" + color.ToArgb().ToString(CultureInfo.InvariantCulture) + "|" + size.ToString(CultureInfo.InvariantCulture);
 
-            using (Graphics g = Graphics.FromImage(bmp))
-            using (FontFamily family = new FontFamily(IconFamily))
-            using (GraphicsPath path = new GraphicsPath())
-            using (SolidBrush b = new SolidBrush(color))
+            lock (CacheSync)
             {
-                g.SmoothingMode = SmoothingMode.AntiAlias;
-                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                Bitmap cached;
+                if (GlyphImageCache.TryGetValue(key, out cached)) return cached;
 
-                path.AddString(glyph, family, (int)FontStyle.Regular, size, PointF.Empty, StringFormat.GenericTypographic);
-                RectangleF bounds = path.GetBounds();
-                if (bounds.Width <= 0 || bounds.Height <= 0) return bmp;
-
-                float max = size * 0.94f;
-                float scale = Math.Min(1f, max / Math.Max(bounds.Width, bounds.Height));
-
-                using (Matrix m = new Matrix())
+                Bitmap bmp = new Bitmap(size, size);
+                try
                 {
-                    m.Translate(size / 2f, size / 2f);
-                    m.Scale(scale, scale);
-                    m.Translate(-(bounds.X + bounds.Width / 2f), -(bounds.Y + bounds.Height / 2f));
-                    path.Transform(m);
+                    if (HasIcons && glyph.Length > 0)
+                    {
+                        using (Graphics g = Graphics.FromImage(bmp))
+                        using (FontFamily family = new FontFamily(IconFamily))
+                        using (GraphicsPath path = new GraphicsPath())
+                        using (SolidBrush b = new SolidBrush(color))
+                        {
+                            g.SmoothingMode = SmoothingMode.AntiAlias;
+                            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+
+                            path.AddString(glyph, family, (int)FontStyle.Regular, size, PointF.Empty, StringFormat.GenericTypographic);
+                            RectangleF bounds = path.GetBounds();
+                            if (bounds.Width > 0 && bounds.Height > 0)
+                            {
+                                float max = size * 0.94f;
+                                float scale = Math.Min(1f, max / Math.Max(bounds.Width, bounds.Height));
+
+                                using (Matrix m = new Matrix())
+                                {
+                                    m.Translate(size / 2f, size / 2f);
+                                    m.Scale(scale, scale);
+                                    m.Translate(-(bounds.X + bounds.Width / 2f), -(bounds.Y + bounds.Height / 2f));
+                                    path.Transform(m);
+                                }
+                                g.FillPath(b, path);
+                            }
+                        }
+                    }
+
+                    GlyphImageCache.Add(key, bmp);
+                    return bmp;
                 }
-                g.FillPath(b, path);
+                catch
+                {
+                    bmp.Dispose();
+                    throw;
+                }
             }
-            return bmp;
         }
 
         #region Native
@@ -783,9 +892,7 @@ namespace Lain {
                 if (MenuGlyphs.TryGetValue(item, out glyph))
                 {
                     int iconSize = (int)Math.Round(16 * dpi / 96.0);
-                    Image oldImage = item.Image;
                     item.Image = GlyphImage(glyph.Value, TextSecondary, iconSize);
-                    if (oldImage != null) oldImage.Dispose();
                 }
 
                 ToolStripMenuItem mi = item as ToolStripMenuItem;
@@ -1145,7 +1252,7 @@ namespace Lain {
             }
             else
             {
-                Font = new Font(Fluent.UiFont, Math.Max(8f, _iconSize * 0.8f));
+                Font = Fluent.Ui(Math.Max(8f, _iconSize * 0.8f));
                 Text = _fallback;
             }
             UpdateColor();

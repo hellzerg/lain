@@ -42,7 +42,7 @@ namespace Lain
             | System.Windows.Forms.AnchorStyles.Right)));
             this.txtReport.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(30)))), ((int)(((byte)(30)))), ((int)(((byte)(30)))));
             this.txtReport.BorderStyle = System.Windows.Forms.BorderStyle.None;
-            this.txtReport.Font = new System.Drawing.Font("Segoe UI Semibold", 12F, System.Drawing.FontStyle.Bold);
+            this.txtReport.Font = Fluent.UiBold(12F);
             this.txtReport.ForeColor = System.Drawing.Color.White;
             this.txtReport.Location = new System.Drawing.Point(12, 12);
             this.txtReport.Multiline = true;
@@ -110,7 +110,7 @@ namespace Lain
             this.Controls.Add(this.btnOk);
             this.Controls.Add(this.txtReport);
             this.DoubleBuffered = true;
-            this.Font = new System.Drawing.Font("Segoe UI Semibold", 9F, System.Drawing.FontStyle.Bold);
+            this.Font = Fluent.UiBold(9F);
             this.ForeColor = System.Drawing.Color.White;
             this.MaximizeBox = false;
             this.MinimizeBox = false;

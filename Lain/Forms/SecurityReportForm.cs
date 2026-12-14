@@ -40,7 +40,6 @@ namespace Lain {
 
         readonly List<Issue> _issues = new List<Issue>();
         readonly Dictionary<IssueKind, FluentLabel> _metricValues = new Dictionary<IssueKind, FluentLabel>();
-        readonly List<Font> _metricFonts = new List<Font>();
         readonly FlowLayoutPanel _summaryPanel = new FlowLayoutPanel();
         readonly ModernButton _filterButton = new ModernButton();
         readonly ContextMenuStrip _filterMenu = new ContextMenuStrip();
@@ -83,13 +82,7 @@ namespace Lain {
 
             grid.ApplyColors(null, null);
             _issueFont = Fluent.UiSemibold(grid.DefaultCellStyle.Font.SizeInPoints);
-            Disposed += (s, e) =>
-            {
-                if (_issueFont != null) _issueFont.Dispose();
-                foreach (Font font in _metricFonts) font.Dispose();
-                _metricFonts.Clear();
-                _filterMenu.Dispose();
-            };
+            Disposed += (s, e) => _filterMenu.Dispose();
             gridCard.BackColor = Fluent.Surface;
             grid.Controls.Add(lblEmpty);
             lblEmpty.ForeColor = Fluent.TextSecondary;
@@ -197,8 +190,6 @@ namespace Lain {
                 Text = caption,
                 AccessibleName = caption
             };
-            _metricFonts.Add(value.Font);
-            _metricFonts.Add(title.Font);
             card.Controls.Add(value);
             card.Controls.Add(title);
             _summaryPanel.Controls.Add(card);

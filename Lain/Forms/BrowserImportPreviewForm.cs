@@ -8,7 +8,6 @@ namespace Lain {
     internal sealed class BrowserImportPreviewForm : Form {
         private enum PreviewFilter { Issues, Duplicates, Invalid }
 
-        private readonly List<Font> _ownedFonts = new List<Font>();
         private readonly BrowserAccountCsvDocument _document;
         private readonly VaultKey _key;
         private readonly IList<LainAccount> _accounts;
@@ -140,7 +139,7 @@ namespace Lain {
             {
                 AutoSize = false,
                 Text = "Import browser accounts",
-                Font = OwnFont(Fluent.Display(16F)),
+                Font = Fluent.Display(16F),
                 ForeColor = Fluent.Text,
                 TextAlign = ContentAlignment.MiddleLeft,
                 Dock = DockStyle.Fill,
@@ -151,7 +150,7 @@ namespace Lain {
             {
                 AutoSize = false,
                 Text = "Review the import, resolve skipped rows, then add the ready accounts to your vault.",
-                Font = OwnFont(Fluent.Ui(9F)),
+                Font = Fluent.Ui(9F),
                 ForeColor = Fluent.TextSecondary,
                 TextAlign = ContentAlignment.MiddleLeft,
                 Dock = DockStyle.Fill,
@@ -221,7 +220,7 @@ namespace Lain {
             value.Margin = Padding.Empty;
             value.Padding = Padding.Empty;
             value.TextAlign = ContentAlignment.MiddleCenter;
-            value.Font = OwnFont(Fluent.Display(13F));
+            value.Font = Fluent.Display(13F);
             value.ForeColor = valueColor;
             value.AccessibleName = caption + " count";
 
@@ -233,7 +232,7 @@ namespace Lain {
                 Padding = Padding.Empty,
                 Text = caption,
                 TextAlign = ContentAlignment.MiddleCenter,
-                Font = OwnFont(Fluent.Ui(9F)),
+                Font = Fluent.Ui(9F),
                 ForeColor = Fluent.TextSecondary,
                 AccessibleName = caption
             };
@@ -286,7 +285,7 @@ namespace Lain {
             {
                 AutoSize = false,
                 Text = "Import issues",
-                Font = OwnFont(Fluent.UiSemibold(10.5F)),
+                Font = Fluent.UiSemibold(10.5F),
                 ForeColor = Fluent.Text,
                 TextAlign = ContentAlignment.MiddleLeft,
                 Dock = DockStyle.Fill,
@@ -319,7 +318,7 @@ namespace Lain {
 
             _previewStatus.AutoSize = false;
             _previewStatus.Dock = DockStyle.Fill;
-            _previewStatus.Font = OwnFont(Fluent.Ui(8.5F));
+            _previewStatus.Font = Fluent.Ui(8.5F);
             _previewStatus.ForeColor = Fluent.TextSecondary;
             _previewStatus.TextAlign = ContentAlignment.MiddleLeft;
             _previewStatus.Margin = new Padding(0, 0, 0, Scale(4));
@@ -352,7 +351,7 @@ namespace Lain {
             button.Size = new Size(Scale(width), Scale(30));
             button.Margin = new Padding(0, 0, Scale(6), 0);
             button.Padding = new Padding(Scale(8), 0, Scale(8), 0);
-            button.Font = OwnFont(Fluent.Ui(8.5F));
+            button.Font = Fluent.Ui(8.5F);
             button.Radius = 6;
             button.Variant = _activeFilter == filter ? ButtonVariant.Secondary : ButtonVariant.Subtle;
             button.AccessibleName = accessibleName;
@@ -409,14 +408,14 @@ namespace Lain {
             _emptyStateTitle.AutoSize = false;
             _emptyStateTitle.Dock = DockStyle.Fill;
             _emptyStateTitle.Margin = Padding.Empty;
-            _emptyStateTitle.Font = OwnFont(Fluent.UiSemibold(10.5F));
+            _emptyStateTitle.Font = Fluent.UiSemibold(10.5F);
             _emptyStateTitle.ForeColor = Fluent.Success;
             _emptyStateTitle.TextAlign = ContentAlignment.MiddleCenter;
 
             _emptyStateDescription.AutoSize = false;
             _emptyStateDescription.Dock = DockStyle.Fill;
             _emptyStateDescription.Margin = Padding.Empty;
-            _emptyStateDescription.Font = OwnFont(Fluent.Ui(9F));
+            _emptyStateDescription.Font = Fluent.Ui(9F);
             _emptyStateDescription.ForeColor = Fluent.TextSecondary;
             _emptyStateDescription.TextAlign = ContentAlignment.TopCenter;
 
@@ -471,7 +470,7 @@ namespace Lain {
             {
                 AutoSize = false,
                 Text = "Passwords are never displayed in this preview. Delete the exported CSV after importing.",
-                Font = OwnFont(Fluent.Ui(8.5F)),
+                Font = Fluent.Ui(8.5F),
                 ForeColor = Fluent.TextSecondary,
                 TextAlign = ContentAlignment.MiddleLeft,
                 Dock = DockStyle.Fill,
@@ -496,7 +495,7 @@ namespace Lain {
             _cancelButton.Size = new Size(Scale(88), Scale(36));
             _cancelButton.Margin = new Padding(0, 0, Scale(8), 0);
             _cancelButton.Variant = ButtonVariant.Secondary;
-            _cancelButton.Font = OwnFont(Fluent.Ui(9F));
+            _cancelButton.Font = Fluent.Ui(9F);
             _cancelButton.Radius = 6;
             _cancelButton.DialogResult = DialogResult.Cancel;
             _cancelButton.AccessibleName = "Cancel browser account import";
@@ -507,7 +506,7 @@ namespace Lain {
             _importButton.Margin = Padding.Empty;
             _importButton.Variant = ButtonVariant.Primary;
             _importButton.Glyph = Fluent.Glyphs.Download;
-            _importButton.Font = OwnFont(Fluent.UiSemibold(9F));
+            _importButton.Font = Fluent.UiSemibold(9F);
             _importButton.Radius = 6;
             _importButton.AccessibleName = "Import ready browser accounts";
             _importButton.TabIndex = 8;
@@ -547,7 +546,7 @@ namespace Lain {
             _previewGrid.StandardTab = true;
             _previewGrid.AccessibleName = "Browser account import preview rows";
             _previewGrid.TabIndex = 6;
-            _previewGrid.ApplyColors(OwnFont(Fluent.Ui(9.25F)), OwnFont(Fluent.UiSemibold(9F)));
+            _previewGrid.ApplyColors(Fluent.Ui(9.25F), Fluent.UiSemibold(9F));
             _previewGrid.DefaultCellStyle.Padding = new Padding(Scale(9), 0, Scale(8), 0);
             _previewGrid.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleLeft;
             _previewGrid.ColumnHeadersDefaultCellStyle.Padding = new Padding(Scale(9), 0, Scale(8), 0);
@@ -802,19 +801,11 @@ namespace Lain {
             }
         }
 
-        private Font OwnFont(Font font)
-        {
-            if (font != null) _ownedFonts.Add(font);
-            return font;
-        }
-
         protected override void Dispose(bool disposing)
         {
             if (disposing)
             {
                 ClearPreviewData();
-                foreach (Font font in _ownedFonts) font.Dispose();
-                _ownedFonts.Clear();
             }
             base.Dispose(disposing);
         }

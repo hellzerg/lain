@@ -14,7 +14,7 @@ namespace Lain {
 
         // Enter current version here
         internal readonly static float Major = 4;
-        internal readonly static float Minor = 3;
+        internal readonly static float Minor = 4;
 
         /* END OF VERSION PROPERTIES */
 
@@ -342,6 +342,7 @@ namespace Lain {
             MainForm.Key = null;
             foreach (LainAccount a in MainForm.Accounts) a.Forget();
             MainForm.Accounts = new System.Collections.Generic.List<LainAccount>();
+            MainForm.InvalidateTagCache();
         }
 
         internal static void ShowMainForm()

@@ -26,6 +26,7 @@ namespace Lain {
 
         internal static List<LainAccount> Accounts = new List<LainAccount>();
         internal static VaultKey Key;
+        static List<string> _allTagsCache;
 
         internal static bool IsLockPending
         {
@@ -49,6 +50,7 @@ namespace Lain {
             List<LainAccount> previous = Accounts;
             Key = newKey;
             Accounts = accounts;
+            InvalidateTagCache();
             if (!ReferenceEquals(oldKey, newKey)) oldKey.Dispose();
             if (!ReferenceEquals(previous, accounts))
             {
@@ -106,10 +108,6 @@ namespace Lain {
         FluentLabel _lockPendingMessage;
         FluentLabel _lockPendingStatus;
         ModernButton _retryLockPendingButton;
-        Font _accountFont;
-        Font _accountTitleFont;
-        Font _accountHeaderFont;
-        Font _passwordFont;
 
         const int WM_SETREDRAW = 0x000B;
         const int WM_SETTINGCHANGE = 0x001A;
@@ -140,11 +138,7 @@ namespace Lain {
             InitializeComponent();
             // AccountView uses inherited and column styles only; theme changes need not scan every cell.
             AccountView.RemapRowCellStylesOnThemeChange = false;
-            Disposed += (s, e) =>
-            {
-                SecureClipboard.StateChanged -= SecureClipboard_StateChanged;
-                DisposeAccountFonts();
-            };
+            Disposed += (s, e) => SecureClipboard.StateChanged -= SecureClipboard_StateChanged;
 
             DoubleBuffered = true;
             KeyPreview = true;
@@ -166,6 +160,7 @@ namespace Lain {
 
             Key = key;
             Accounts = accounts ?? new List<LainAccount>();
+            InvalidateTagCache();
             this.Text = MainWindowTitle;
 
             RestoreWindowState();
@@ -1449,6 +1444,7 @@ namespace Lain {
                     LainAccount account = AccountOf(row);
                     if (account != null) Accounts.Remove(account);
                 }
+                InvalidateTagCache();
 
                 LoadAccounts();
                 Program.SaveSettings();
@@ -1491,6 +1487,7 @@ namespace Lain {
                 if (Authorize(LoginType.RemoveAll))
                 {
                     Accounts.Clear();
+                    InvalidateTagCache();
                     LoadAccounts();
                     Program.SaveSettings();
                 }
@@ -1715,13 +1712,9 @@ namespace Lain {
             if (Key == null) return;
             _searchTimer.Stop();
 
-            // Keep decrypted account metadata cached only for this unlocked session; credential fields are not cached.
+            // Metadata is decrypted lazily in the row-building pass and cached for this unlocked session.
+            // This avoids a separate full scan of the account collection on every refresh.
             bool showPasswords = !Options.CurrentOptions.HidePasswords;
-            using (VaultKey.Cipher c = Key.Begin())
-            {
-                foreach (LainAccount x in Accounts) AccountMeta.Read(c, x);
-            }
-
             string term = txtSearch.Text.Trim();
 
             if (select != null && term.Length > 0 && !Matches(select, term))
@@ -1772,7 +1765,7 @@ namespace Lain {
                 {
                     foreach (LainAccount x in Accounts)
                     {
-                        AccountMeta meta = x.CachedMeta;
+                        AccountMeta meta = AccountMeta.Read(c, x);
                         anyFavorite |= meta.Favorite;
                         anyTags |= meta.Tags.Count > 0;
 
@@ -1864,15 +1857,24 @@ namespace Lain {
             return AccountMeta.Read(Key, account).Tags.Any(t => t.IndexOf(term, comparison) >= 0);
         }
 
-        // distinct tags across the vault, for autocomplete and the filter menu
+        // Invalidate only when account membership or metadata changes; opening the tag menu is then O(1).
+        internal static void InvalidateTagCache()
+        {
+            _allTagsCache = null;
+        }
+
+        // Distinct, sorted tags across the vault, cached for repeated tag-menu and autocomplete access.
         internal static List<string> AllTags()
         {
             if (Key == null) return new List<string>();
-            return Accounts
+            if (_allTagsCache != null) return _allTagsCache;
+
+            _allTagsCache = Accounts
                 .SelectMany(a => AccountMeta.Read(Key, a).Tags)
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .OrderBy(t => t, StringComparer.CurrentCultureIgnoreCase)
                 .ToList();
+            return _allTagsCache;
         }
 
         bool IsFiltered { get { return _filterFavorites || _filterRecentlyAccessed || _filterTag != null; } }
@@ -2096,7 +2098,7 @@ namespace Lain {
 
         // Applies one metadata change to every selected account with a single vault write and a list refresh
         // that keeps the selection, focus and scroll position.
-        private void UpdateSelectedMeta(Action<AccountMeta> change)
+        private void UpdateSelectedMeta(Action<AccountMeta> change, bool tagsChanged = false)
         {
             List<LainAccount> accounts = SelectedAccounts();
             if (accounts.Count == 0) return;
@@ -2108,6 +2110,7 @@ namespace Lain {
                 AccountMeta.Write(Key, account, meta);
             }
 
+            if (tagsChanged) InvalidateTagCache();
             Program.SaveSettings();
             LoadAccounts();
         }
@@ -2171,7 +2174,7 @@ namespace Lain {
                 clear.Enabled = metas.Any(m => m.Tags.Count > 0);
                 clear.Click += (s, e) =>
                 {
-                    UpdateSelectedMeta(meta => meta.Tags.Clear());
+                    UpdateSelectedMeta(meta => meta.Tags.Clear(), true);
                     ShowToast("Tags cleared");
                 };
                 items.Add(clear);
@@ -2208,7 +2211,7 @@ namespace Lain {
             {
                 if (remove) meta.Tags.RemoveAll(t => string.Equals(t, tag, StringComparison.OrdinalIgnoreCase));
                 else if (!HasTag(meta, tag)) meta.Tags.Add(tag);
-            });
+            }, true);
             ShowToast(string.Format(remove ? "Removed tag \u201C{0}\u201D" : "Tagged \u201C{0}\u201D", tag));
         }
 
@@ -2450,15 +2453,6 @@ namespace Lain {
             Font nextAccountTitleFont = Fluent.UiSemibold(size);
             Font nextHeaderFont = Fluent.UiSemibold(size - 1.5f);
             Font nextPasswordFont = Fluent.Mono(size - 0.5f);
-            Font previousAccountFont = _accountFont;
-            Font previousAccountTitleFont = _accountTitleFont;
-            Font previousHeaderFont = _accountHeaderFont;
-            Font previousPasswordFont = _passwordFont;
-
-            _accountFont = nextAccountFont;
-            _accountTitleFont = nextAccountTitleFont;
-            _accountHeaderFont = nextHeaderFont;
-            _passwordFont = nextPasswordFont;
 
             int firstRow = AccountView.FirstDisplayedScrollingRowIndex;
             DataGridViewRow current = AccountView.CurrentRow;
@@ -2505,30 +2499,6 @@ namespace Lain {
             }
 
             PositionEmptyState();
-
-            DisposeFontIfReplaced(previousAccountFont, nextAccountFont, nextAccountTitleFont, nextHeaderFont, nextPasswordFont);
-            DisposeFontIfReplaced(previousAccountTitleFont, nextAccountFont, nextAccountTitleFont, nextHeaderFont, nextPasswordFont);
-            DisposeFontIfReplaced(previousHeaderFont, nextAccountFont, nextAccountTitleFont, nextHeaderFont, nextPasswordFont);
-            DisposeFontIfReplaced(previousPasswordFont, nextAccountFont, nextAccountTitleFont, nextHeaderFont, nextPasswordFont);
-        }
-
-        private static void DisposeFontIfReplaced(Font previous, params Font[] current)
-        {
-            if (previous == null) return;
-            foreach (Font font in current)
-            {
-                if (ReferenceEquals(previous, font)) return;
-            }
-            previous.Dispose();
-        }
-
-        private void DisposeAccountFonts()
-        {
-            DisposeFontIfReplaced(_accountFont);
-            DisposeFontIfReplaced(_accountTitleFont, _accountFont);
-            DisposeFontIfReplaced(_accountHeaderFont, _accountFont, _accountTitleFont);
-            DisposeFontIfReplaced(_passwordFont, _accountFont, _accountTitleFont, _accountHeaderFont);
-            _accountFont = _accountTitleFont = _accountHeaderFont = _passwordFont = null;
         }
 
         private void AccountView_SelectionChanged(object sender, EventArgs e)
@@ -2586,6 +2556,7 @@ namespace Lain {
                         BrowserAccountImportResult result = BrowserAccountImporter.ImportRecords(records, skippedRows, Key, Accounts);
                         if (result.Imported > 0)
                         {
+                            InvalidateTagCache();
                             LoadAccounts(result.LastImported);
                             if (!Program.SaveSettings()) return;
                         }
